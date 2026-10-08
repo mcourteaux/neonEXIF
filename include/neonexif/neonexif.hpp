@@ -419,7 +419,7 @@ inline void illuminant_chromaticity(Illuminant i, double *x, double *y)
     CASE(Daylight) :
       CASE(D65) :
       CASE(Fine_Weather) :
-      RET(031272, 0.32903);
+      RET(0.31272, 0.32903);
 
     CASE(Cloudy_Weather) :
       CASE(Shade) :
