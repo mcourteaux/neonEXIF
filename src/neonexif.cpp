@@ -11,6 +11,13 @@
 
 namespace nexif {
 
+namespace tiff {
+std::optional<ParseError> parse_exif_ifd(Reader &r, ExifData &data, uint32_t exif_offset, uint32_t *next_offset);
+}
+namespace makernote::canon {
+std::optional<ParseError> parse_makernote(Reader &r, ExifData &data);
+}
+
 bool debug_print_enabled = false;
 
 /**
@@ -94,6 +101,17 @@ bool guess_file_type(Reader &reader)
     return true;
   }
 
+  // ISO base media: a box size, "ftyp", then the major brand. Canon's CR3
+  // is brand "crx ".
+  const std::string_view cr3_magic = "ftypcrx "sv;
+  if (reader.file_length >= 12 && std::memcmp(data + 4, cr3_magic.data(), cr3_magic.length()) == 0) {
+    reader.file_type = CANON_CR3;
+    reader.file_type_variant = STANDARD;
+    reader.byte_order = std::endian::big;
+    DEBUG_PRINT("Detected CR3");
+    return true;
+  }
+
   if (data[0] == char(0xff) && data[1] == char(0xd8) && data[2] == char(0xff)) {
     // JPEG SOI marker + first byte of next marker.
     reader.file_type = JPEG;
@@ -132,6 +150,72 @@ bool guess_file_type(Reader &reader)
   }
 
   return false;
+}
+
+
+/// One ISO base media box: where its payload starts and how long it is.
+struct Box {
+  uint32_t type;
+  size_t payload;
+  size_t length;
+};
+
+constexpr uint32_t fourcc(const char (&s)[5])
+{
+  return (uint32_t(uint8_t(s[0])) << 24) | (uint32_t(uint8_t(s[1])) << 16) | (uint32_t(uint8_t(s[2])) << 8) | uint32_t(uint8_t(s[3]));
+}
+
+inline uint32_t load_u32_be(const char *p)
+{
+  const uint8_t *b = (const uint8_t *)p;
+  return (uint32_t(b[0]) << 24) | (uint32_t(b[1]) << 16) | (uint32_t(b[2]) << 8) | uint32_t(b[3]);
+}
+
+/// The first box of the given type among the boxes in [begin, end).
+std::optional<Box> find_box(const char *data, size_t begin, size_t end, uint32_t type)
+{
+  size_t pos = begin;
+  while (pos + 8 <= end) {
+    uint64_t size = load_u32_be(data + pos);
+    uint32_t box_type = load_u32_be(data + pos + 4);
+    size_t header = 8;
+    if (size == 1) {  // 64-bit size follows the type
+      if (pos + 16 > end) {
+        return std::nullopt;
+      }
+      size = (uint64_t(load_u32_be(data + pos + 8)) << 32) | load_u32_be(data + pos + 12);
+      header = 16;
+    } else if (size == 0) {  // up to the end of the enclosing box
+      size = end - pos;
+    }
+    if (size < header || size > end - pos) {
+      return std::nullopt;
+    }
+    if (box_type == type) {
+      return Box{box_type, pos + header, size_t(size) - header};
+    }
+    pos += size;
+  }
+  return std::nullopt;
+}
+
+/// A TIFF structure embedded in a CR3 CMT box: its byte order and root IFD
+/// offset, relative to the box's payload.
+std::optional<ParseError> open_embedded_tiff(Reader &tr, uint32_t *root_ifd)
+{
+  if (tr.file_length < 8) {
+    return PARSE_ERROR(CORRUPT_DATA, "CR3 TIFF box too small", nullptr);
+  }
+  if (tr.data[0] == 'I' && tr.data[1] == 'I') {
+    tr.byte_order = std::endian::little;
+  } else if (tr.data[0] == 'M' && tr.data[1] == 'M') {
+    tr.byte_order = std::endian::big;
+  } else {
+    return PARSE_ERROR(CORRUPT_DATA, "CR3 TIFF box", "II or MM header not found");
+  }
+  RETURN_IF_OPT_ERROR(tr.seek(4));
+  *root_ifd = tr.read_u32();
+  return std::nullopt;
 }
 
 }  // namespace
@@ -285,6 +369,77 @@ std::optional<ParseError> read_exif(
       if (tiff_found) {
         return std::nullopt;
       }
+    }
+    case CANON_CR3: {
+      // moov > uuid (Canon) > CMT1 (IFD0), CMT2 (EXIF IFD), CMT3 (Canon
+      // MakerNote IFD), CMT4 (GPS IFD): each a TIFF structure of its own,
+      // with offsets relative to its own header.
+      static const uint8_t canon_uuid[16] = {
+        0x85, 0xc0, 0xb6, 0x87, 0x82, 0x0f, 0x11, 0xe0, 0x81, 0x11, 0xf4, 0xce, 0x46, 0x2b, 0x6a, 0x48,
+      };
+      std::optional<Box> moov = find_box(r.data, 0, r.file_length, fourcc("moov"));
+      if (!moov) {
+        return PARSE_ERROR(CORRUPT_DATA, "CR3 without moov box", nullptr);
+      }
+      std::optional<Box> canon;
+      for (size_t pos = moov->payload; pos < moov->payload + moov->length;) {
+        std::optional<Box> uuid = find_box(r.data, pos, moov->payload + moov->length, fourcc("uuid"));
+        if (!uuid) {
+          break;
+        }
+        if (uuid->length >= 16 && std::memcmp(r.data + uuid->payload, canon_uuid, 16) == 0) {
+          canon = uuid;
+          break;
+        }
+        pos = uuid->payload + uuid->length;
+      }
+      if (!canon) {
+        return PARSE_ERROR(CORRUPT_DATA, "CR3 without Canon metadata box", nullptr);
+      }
+      const size_t cbegin = canon->payload + 16, cend = canon->payload + canon->length;
+
+      const auto embedded = [&](const char (&name)[5], Reader &tr) -> bool {
+        std::optional<Box> b = find_box(r.data, cbegin, cend, fourcc(name));
+        if (!b) {
+          return false;
+        }
+        tr.data = r.data + b->payload;
+        tr.file_length = b->length;
+        tr.exif_data = &data;
+        return true;
+      };
+
+      // CMT1 first: the make it reads decides how the MakerNote is parsed.
+      {
+        Reader tr{r.warnings};
+        if (!embedded("CMT1", tr)) {
+          return PARSE_ERROR(CORRUPT_DATA, "CR3 without CMT1 box", nullptr);
+        }
+        RETURN_IF_OPT_ERROR(tiff::read_tiff(tr, data));
+      }
+      {
+        Reader tr{r.warnings};
+        if (embedded("CMT2", tr)) {
+          uint32_t ifd;
+          RETURN_IF_OPT_ERROR(open_embedded_tiff(tr, &ifd));
+          if (auto error = tiff::parse_exif_ifd(tr, data, ifd, &ifd)) {
+            r.warnings.emplace_back(error->message, error->what);
+          }
+        }
+      }
+      {
+        Reader tr{r.warnings};
+        if (embedded("CMT3", tr)) {
+          uint32_t ifd;
+          RETURN_IF_OPT_ERROR(open_embedded_tiff(tr, &ifd));
+          RETURN_IF_OPT_ERROR(tr.seek(ifd));
+          if (auto error = makernote::canon::parse_makernote(tr, data)) {
+            r.warnings.emplace_back(error->message, error->what);
+          }
+        }
+      }
+      // CMT4 holds GPS, which no other format parses either.
+      return std::nullopt;
     }
     case SIGMA_FOVB: {
       return find_and_parse_tiff_style_exif_segment(r, data);
