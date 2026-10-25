@@ -155,15 +155,9 @@ bool guess_file_type(Reader &reader)
 
 /// One ISO base media box: where its payload starts and how long it is.
 struct Box {
-  uint32_t type;
   size_t payload;
   size_t length;
 };
-
-constexpr uint32_t fourcc(const char (&s)[5])
-{
-  return (uint32_t(uint8_t(s[0])) << 24) | (uint32_t(uint8_t(s[1])) << 16) | (uint32_t(uint8_t(s[2])) << 8) | uint32_t(uint8_t(s[3]));
-}
 
 inline uint32_t load_u32_be(const char *p)
 {
@@ -171,13 +165,14 @@ inline uint32_t load_u32_be(const char *p)
   return (uint32_t(b[0]) << 24) | (uint32_t(b[1]) << 16) | (uint32_t(b[2]) << 8) | uint32_t(b[3]);
 }
 
-/// The first box of the given type among the boxes in [begin, end).
-std::optional<Box> find_box(const char *data, size_t begin, size_t end, uint32_t type)
+/// The first box of the given type ("moov": its four characters as the file
+/// has them) among the boxes in [begin, end).
+std::optional<Box> find_box(const char *data, size_t begin, size_t end, const char (&type)[5])
 {
   size_t pos = begin;
   while (pos + 8 <= end) {
     uint64_t size = load_u32_be(data + pos);
-    uint32_t box_type = load_u32_be(data + pos + 4);
+    const bool match = std::memcmp(data + pos + 4, type, 4) == 0;
     size_t header = 8;
     if (size == 1) {  // 64-bit size follows the type
       if (pos + 16 > end) {
@@ -191,8 +186,8 @@ std::optional<Box> find_box(const char *data, size_t begin, size_t end, uint32_t
     if (size < header || size > end - pos) {
       return std::nullopt;
     }
-    if (box_type == type) {
-      return Box{box_type, pos + header, size_t(size) - header};
+    if (match) {
+      return Box{pos + header, size_t(size) - header};
     }
     pos += size;
   }
@@ -377,13 +372,13 @@ std::optional<ParseError> read_exif(
       static const uint8_t canon_uuid[16] = {
         0x85, 0xc0, 0xb6, 0x87, 0x82, 0x0f, 0x11, 0xe0, 0x81, 0x11, 0xf4, 0xce, 0x46, 0x2b, 0x6a, 0x48,
       };
-      std::optional<Box> moov = find_box(r.data, 0, r.file_length, fourcc("moov"));
+      std::optional<Box> moov = find_box(r.data, 0, r.file_length, "moov");
       if (!moov) {
         return PARSE_ERROR(CORRUPT_DATA, "CR3 without moov box", nullptr);
       }
       std::optional<Box> canon;
       for (size_t pos = moov->payload; pos < moov->payload + moov->length;) {
-        std::optional<Box> uuid = find_box(r.data, pos, moov->payload + moov->length, fourcc("uuid"));
+        std::optional<Box> uuid = find_box(r.data, pos, moov->payload + moov->length, "uuid");
         if (!uuid) {
           break;
         }
@@ -399,7 +394,7 @@ std::optional<ParseError> read_exif(
       const size_t cbegin = canon->payload + 16, cend = canon->payload + canon->length;
 
       const auto embedded = [&](const char (&name)[5], Reader &tr) -> bool {
-        std::optional<Box> b = find_box(r.data, cbegin, cend, fourcc(name));
+        std::optional<Box> b = find_box(r.data, cbegin, cend, name);
         if (!b) {
           return false;
         }
