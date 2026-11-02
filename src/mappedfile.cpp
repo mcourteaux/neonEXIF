@@ -31,6 +31,9 @@
 #endif /* HAVE_MMAP */
 #endif
 
+#include <stdlib.h>
+#include <string.h>
+
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -43,23 +46,40 @@
 #include <stdio.h>
 #endif /* !_WIN32 && !HAVE_MMAP */
 
-/* returns NULL on failure */
-char *map_file(const std::filesystem::path &path, size_t *length)
+/* returns NULL on failure. `path` is UTF-8. */
+char *map_file(std::string_view path, size_t *length)
 {
   char *data = NULL;
   size_t size = 0;
 
 #ifdef _WIN32
+  /* UTF-8 to UTF-16 for CreateFileW: in a stack buffer, or on the heap for a
+   * path that does not fit it. */
+  wchar_t stack_buf[1024];
+  wchar_t *wpath = stack_buf;
+  const int needed = MultiByteToWideChar(CP_UTF8, 0, path.data(), (int)path.size(), NULL, 0);
+  if (path.size() > 0 && needed <= 0)
+    return NULL;
+  if (needed + 1 > (int)(sizeof(stack_buf) / sizeof(stack_buf[0])))
+    wpath = (wchar_t *)malloc((size_t)(needed + 1) * sizeof(wchar_t));
+  if (!wpath)
+    return NULL;
+  MultiByteToWideChar(CP_UTF8, 0, path.data(), (int)path.size(), wpath, needed);
+  wpath[needed] = 0;
+
   HANDLE hMap;
-  HANDLE hFile = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+  LARGE_INTEGER fsize;
+  HANDLE hFile = CreateFileW(wpath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+  if (wpath != stack_buf)
+    free(wpath);
   if (hFile == INVALID_HANDLE_VALUE)
     return NULL;
 
-  size = GetFileSize(hFile, NULL);
-  if (size == INVALID_FILE_SIZE || size == 0)
+  if (!GetFileSizeEx(hFile, &fsize) || fsize.QuadPart == 0)
     goto fail;
+  size = (size_t)fsize.QuadPart;
 
-  hMap = CreateFileMappingA(hFile, NULL, PAGE_READONLY, 0, size, NULL);
+  hMap = CreateFileMappingW(hFile, NULL, PAGE_READONLY, 0, 0, NULL);
   if (!hMap)
     goto fail;
 
@@ -71,8 +91,21 @@ char *map_file(const std::filesystem::path &path, size_t *length)
 fail:
   CloseHandle(hFile);
 
-#elif HAVE_MMAP
-  int fd = open(path.c_str(), O_RDONLY);
+#else
+  /* open() wants a NUL-terminated path. */
+  char stack_buf[1024];
+  char *cpath = stack_buf;
+  if (path.size() + 1 > sizeof(stack_buf))
+    cpath = (char *)malloc(path.size() + 1);
+  if (!cpath)
+    return NULL;
+  memcpy(cpath, path.data(), path.size());
+  cpath[path.size()] = 0;
+
+#if HAVE_MMAP
+  int fd = open(cpath, O_RDONLY);
+  if (cpath != stack_buf)
+    free(cpath);
   if (fd < 0)
     return NULL;
 
@@ -88,8 +121,10 @@ fail:
 fail:
   close(fd);
 
-#else  /* !_WIN32 && !HAVE_MMAP */
-  FILE *fd = fopen(path.c_str(), "rb");
+#else  /* !HAVE_MMAP */
+  FILE *fd = fopen(cpath, "rb");
+  if (cpath != stack_buf)
+    free(cpath);
   if (!fd)
     return NULL;
 
@@ -111,7 +146,8 @@ fail:
 
 fail:
   fclose(fd);
-#endif /* !_WIN32 && !HAVE_MMAP */
+#endif /* !HAVE_MMAP */
+#endif /* !_WIN32 */
 
   if (length)
     *length = size;

@@ -1,7 +1,10 @@
 #pragma once
 
 #include <cstdint>
-#include <filesystem>
+#include <string_view>
+#include <string>
+#include <cstdio>
+#include <cstdlib>
 #include <list>
 #include <variant>
 #include <vector>
@@ -762,8 +765,9 @@ ParseResult<ExifData> read_exif(
   FileTypeVariant *fvt = nullptr
 );
 
+/// `path` is UTF-8.
 ParseResult<ExifData> read_exif(
-  const std::filesystem::path &path,
+  std::string_view path,
   FileType *ft = nullptr,
   FileTypeVariant *fvt = nullptr
 );
