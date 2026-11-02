@@ -1,9 +1,37 @@
+#include <algorithm>
 #include <cstdio>
 #include <chrono>
+#include <string>
+#include <vector>
+
+#include <dirent.h>
+#include <sys/stat.h>
 
 #include "neonexif/neonexif.hpp"
 
 #define PRINT_MARK(_tag) std::printf("%s ", data._tag.is_set ? "\033[32mX\033[0m" : "\033[31m_\033[0m");
+
+/// Every file under dir, recursively (a POSIX tool: opendir/readdir).
+static void list_files(const std::string &dir, std::vector<std::string> &out)
+{
+  DIR *d = opendir(dir.c_str());
+  if (!d) {
+    return;
+  }
+  while (struct dirent *e = readdir(d)) {
+    if (e->d_name[0] == '.' && (e->d_name[1] == 0 || (e->d_name[1] == '.' && e->d_name[2] == 0))) {
+      continue;
+    }
+    std::string p = dir + "/" + e->d_name;
+    struct stat st;
+    if (stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+      list_files(p, out);
+    } else {
+      out.push_back(std::move(p));
+    }
+  }
+  closedir(d);
+}
 
 void print_mark_str(const nexif::Tag<nexif::CharData> &tag, int w)
 {
@@ -72,26 +100,31 @@ int main(int argc, char **argv)
   print_col_header(col, 2, "as_shot_white_xy");
   print_col_header(col, 2, "analog_balance");
 
-  std::filesystem::path dir{argv[1]};
-  std::filesystem::recursive_directory_iterator end;
-  for (std::filesystem::recursive_directory_iterator it{dir}; it != end; ++it) {
-    std::filesystem::path file = *it;
-    if (std::filesystem::status(file).type() != std::filesystem::file_type::regular) {
+  const std::string dir = argv[1];
+  std::vector<std::string> files;
+  list_files(dir, files);
+  std::sort(files.begin(), files.end());
+  for (const std::string &file : files) {
+    struct stat st;
+    if (stat(file.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
       continue;
     }
-    size_t fs = std::filesystem::file_size(file);
+    size_t fs = size_t(st.st_size);
     if (fs < 20'000) {
       continue;
     }
-    if (file.filename() == "silvernode.thumb_db") {
+    const size_t slash = file.find_last_of('/');
+    const std::string name = slash == std::string::npos ? file : file.substr(slash + 1);
+    if (name == "silvernode.thumb_db") {
       continue;
     }
-    std::u8string ext = file.extension().u8string();
-    std::transform(ext.begin(), ext.end(), ext.begin(), [](uint8_t c) { return std::tolower(c); });
-    if (ext == u8".exe" || ext == u8".zip" || ext == u8".7z") {
+    const size_t dot = name.find_last_of('.');
+    std::string ext = dot == std::string::npos ? std::string() : name.substr(dot);
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    if (ext == ".exe" || ext == ".zip" || ext == ".7z") {
       continue;
     }
-    std::filesystem::path relpath = file.lexically_relative(dir);
+    std::string relpath = file.substr(std::min(file.size(), dir.size() + 1));
 
     auto t0 = std::chrono::high_resolution_clock::now();
     nexif::FileType ft;

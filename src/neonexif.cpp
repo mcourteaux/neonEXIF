@@ -303,7 +303,7 @@ std::optional<ParseError> read_exif(
 }
 
 ParseResult<ExifData> read_exif(
-  const std::filesystem::path &path,
+  std::string_view path,
   FileType *ft,
   FileTypeVariant *ftv
 )

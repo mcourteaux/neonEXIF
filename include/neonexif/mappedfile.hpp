@@ -24,15 +24,15 @@
 #define MAPPEDFILE_H
 
 #include <cstddef>
-#include <filesystem>
+#include <string_view>
 
 /*!
  * Maps the specified file into memory.
- * \param path the path of the file being mapped (generic format (utf8))
+ * \param path the path of the file being mapped, in UTF-8
  * \param length pointer which the mapped length is written to.
  * \return the pointer to the mapping. On failure NULL is returned.
  */
-char *map_file(const std::filesystem::path &path, size_t *length);
+char *map_file(std::string_view path, size_t *length);
 
 /*! Releases memory allocated by map_file().
  * \param data the pointer returned by map_file().
@@ -67,13 +67,12 @@ public:
 	 * \param path path of the file being mapped
 	 * \exception IOException the file couldn't be opened
 	 */
-	mapped_file(const std::filesystem::path &path)  : size_(), data_() {
+	mapped_file(std::string_view path)  : size_(), data_() {
 		data_ = map_file(path, &size_);
 		if (!data_) {
 #ifdef __EXCEPTIONS
 			std::ostringstream o;
-			auto utf8 = path.u8string();
-			o << "Couldn't open File \"" << std::string_view((char*)utf8.data(), utf8.length()) << "\"";
+			o << "Couldn't open File \"" << path << "\"";
 			throw io_exception(o.str());
 #else /* __EXCEPTIONS */
 			std::cerr << "Couldn't open File \"" << path << "\"" << std::endl;

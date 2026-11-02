@@ -140,7 +140,7 @@ int main(int argc, char **argv)
   if (argc == 2) {
     std::printf("Reading %s\n", argv[1]);
     auto t0 = std::chrono::high_resolution_clock::now();
-    auto result = nexif::read_exif(std::filesystem::path(argv[1], std::filesystem::path::generic_format));
+    auto result = nexif::read_exif(std::string_view(argv[1]));
     auto t1 = std::chrono::high_resolution_clock::now();
     if (result) {
       const nexif::ExifData &exif = result.value();
