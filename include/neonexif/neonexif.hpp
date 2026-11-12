@@ -694,6 +694,9 @@ struct ExifData {
   }
   ExifData &operator=(ExifData &&o)
   {
+    if (this == &o) {
+      return *this;
+    }
     std::memcpy((void *)this, (void *)&o, sizeof(ExifData));
     return *this;
   }

@@ -613,19 +613,12 @@ struct OutstandingOffset {
          written } state{invalid};
 
   OutstandingOffset() = default;
+  // Not movable: it lives where the offset gets written, and a move-assignment
+  // onto a waiting one would lose it.
   OutstandingOffset(const OutstandingOffset &) = delete;
-  OutstandingOffset(OutstandingOffset &&o)
-  {
-    operator=(std::move(o));
-  }
-  OutstandingOffset &operator=(OutstandingOffset &&o)
-  {
-    ifd_offset = o.ifd_offset;
-    in_ifd_entry_offset = o.in_ifd_entry_offset;
-    state = o.state;
-    o.state = invalid;
-    return *this;
-  }
+  OutstandingOffset(OutstandingOffset &&) = delete;
+  OutstandingOffset &operator=(const OutstandingOffset &) = delete;
+  OutstandingOffset &operator=(OutstandingOffset &&) = delete;
 
   ~OutstandingOffset()
   {
@@ -640,15 +633,14 @@ struct OutstandingOffset {
 };
 
 template <typename TagInfo>
-OutstandingOffset write_outstanding_tiff_offset_tag(IFD_Writer &w)
+void write_outstanding_tiff_offset_tag(IFD_Writer &w, OutstandingOffset &oo)
 {
   static_assert(std::is_same_v<typename TagInfo::cpp_type, uint32_t>);
+  assert(oo.state != OutstandingOffset::waiting);
   size_t in_ifd_offset = write_tiff_tag_scalar<TagInfo>(w, 0xffff);
-  OutstandingOffset oo;
   oo.ifd_offset = w.ifd_offset;
   oo.in_ifd_entry_offset = in_ifd_offset + 2;  // 2 for num_tags
   oo.state = OutstandingOffset::waiting;
-  return oo;
 }
 
 void add_data_offset_to_non_inlined_values(IFD_Writer &w)
@@ -737,7 +729,7 @@ size_t write_tiff(Writer &w, const ExifData &data)
     write_tiff_tag<tag_date_time>(root_ifd, data.date_time);
     write_tiff_tag<tag_apex_aperture_value>(root_ifd, data.apex_aperture_value);
     write_tiff_tag<tag_apex_shutter_speed_value>(root_ifd, data.apex_shutter_speed_value);
-    outstanding_exif_offset = write_outstanding_tiff_offset_tag<tag_exif_offset>(root_ifd);
+    write_outstanding_tiff_offset_tag<tag_exif_offset>(root_ifd, outstanding_exif_offset);
     write_ifd(w, root_ifd);
   }
 
