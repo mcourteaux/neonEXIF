@@ -6,13 +6,16 @@
 namespace nexif {
 using std::from_chars_result;
 
-from_chars_result from_chars(const char* first, const char* last, int &value, int base) {
+from_chars_result from_chars(const char *first, const char *last, int &value, int base)
+{
   return std::from_chars(first, last, value, base);
 }
-from_chars_result from_chars(const char* first, const char* last, unsigned &value, int base) {
+from_chars_result from_chars(const char *first, const char *last, unsigned &value, int base)
+{
   return std::from_chars(first, last, value, base);
 }
-from_chars_result from_chars(const char* first, const char* last, long &value, int base) {
+from_chars_result from_chars(const char *first, const char *last, long &value, int base)
+{
   return std::from_chars(first, last, value, base);
 }
 }  // namespace nexif
@@ -34,7 +37,6 @@ from_chars_result from_chars(const char* first, const char* last, long &value, i
 # define HAS_FROM_CHARS_FLOAT 0
 #endif
 // clang-format on
-
 
 #if !HAS_FROM_CHARS_FLOAT
 
@@ -86,8 +88,9 @@ from_chars_result from_chars(const char *s, const char *e, float &r)
 #else
 
 namespace nexif {
-from_chars_result from_chars(const char *s, const char *e, float &r) {
+from_chars_result from_chars(const char *s, const char *e, float &r)
+{
   return std::from_chars(s, e, r);
 }
-}
+}  // namespace nexif
 #endif

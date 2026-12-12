@@ -171,7 +171,7 @@ int main(int argc, char **argv)
       auto name = data.exif.possible_lenses.value.values[0];
       std::printf(" \033[32m%-*.*s\033[0m", 42, std::min(42, int(name.size())), name.data());
     } else if (data.exif.lens_model) {
-      //print_mark_str(data.exif.lens_make, 15);
+      // print_mark_str(data.exif.lens_make, 15);
       print_mark_str(data.exif.lens_model, 42);
     } else {
       std::string_view n = "(null)";

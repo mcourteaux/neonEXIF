@@ -64,11 +64,14 @@ std::ostream &operator<<(std::ostream &o, nexif::NikonMakernote::NikonMount moun
 {
   switch (mount) {
     case nexif::NikonMakernote::F_Mount:
-      o << "F-mount"; break;
+      o << "F-mount";
+      break;
     case nexif::NikonMakernote::Z_Mount:
-      o << "Z-mount"; break;
+      o << "Z-mount";
+      break;
     case nexif::NikonMakernote::One_Mount:
-      o << "1-mount"; break;
+      o << "1-mount";
+      break;
   }
   return o;
 }

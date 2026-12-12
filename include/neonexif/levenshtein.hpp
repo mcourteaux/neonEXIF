@@ -33,7 +33,7 @@ static inline int levenshtein_distance(std::string_view word1, std::string_view 
 #else
     __builtin_alloca
 #endif
-    ( (size1 + 1) * (size2 + 1) * sizeof(uint16_t));
+    ((size1 + 1) * (size2 + 1) * sizeof(uint16_t));
 
 #define ACCESS_DM(i1, i2) dist_matrix[((i1) * (size2 + 1)) + (i2)]
 

@@ -262,9 +262,7 @@ inline ParseResult<bool> parse_tag(Reader &r, Tag<typename TagInfo::cpp_type> &t
     bool matches = matches_dtype<BType>(entry.type);
     bool fits = fits_dtype<BType>(entry.type);
     if (matches || fits) {
-      if (TagInfo::count_spec::exif_count > 0
-          && entry.count != TagInfo::count_spec::exif_count
-          && !TagInfo::count_spec::exif_var) {
+      if (TagInfo::count_spec::exif_count > 0 && entry.count != TagInfo::count_spec::exif_count && !TagInfo::count_spec::exif_var) {
         LOG_WARNING(r, "Warning: unexpected count for:", tag_str);
       }
       if (!matches) {

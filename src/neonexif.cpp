@@ -404,15 +404,7 @@ std::pair<std::string_view, std::string_view> normalize_maker_and_model(std::str
     return false;
   };
 
-  if (false
-      || test("Nikon"sv)
-      || test("Canon"sv)
-      || test("Samyang"sv)
-      || test("Sigma"sv)
-      || test("Olympus"sv)
-      || test("Minolta"sv)
-      || test("Samsung"sv)
-      || test("Tamron"sv)) {
+  if (false || test("Nikon"sv) || test("Canon"sv) || test("Samyang"sv) || test("Sigma"sv) || test("Olympus"sv) || test("Minolta"sv) || test("Samsung"sv) || test("Tamron"sv)) {
     // Stripped it!
   } else {
     if (lm.starts_with("carl zeiss "sv)) {

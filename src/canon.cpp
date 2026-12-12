@@ -275,12 +275,7 @@ std::optional<ParseError> parse_makernote(Reader &r, ExifData &data)
       //   lens.min_focal, lens.max_focal,
       //   lens.min_fnum_at_min_focal, lens.min_fnum_at_max_focal
       //);
-      if (true
-          && num_cand < 8
-          && lens.id == mn.lens_type.value
-          && lens.min_focal == mn.min_focal_length.value
-          && lens.max_focal == mn.max_focal_length.value
-          && std::abs(lens.min_fnum_at_min_focal - max_aperture) < 0.05f) {
+      if (true && num_cand < 8 && lens.id == mn.lens_type.value && lens.min_focal == mn.min_focal_length.value && lens.max_focal == mn.max_focal_length.value && std::abs(lens.min_fnum_at_min_focal - max_aperture) < 0.05f) {
         DEBUG_PRINT("Could be lens: %.*s", (int)lens.name.length(), lens.name.data());
         candidates[num_cand++] = &lens;
       }

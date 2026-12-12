@@ -27,6 +27,6 @@ int main(int argc, char **argv)
 
   file.insert(file.begin() + 2, exif_binary.begin(), exif_binary.end());
   std::ofstream out(argv[2], std::ios::binary);
-  out.write((const char*)file.data(), file.size());
+  out.write((const char *)file.data(), file.size());
   out.close();
 }

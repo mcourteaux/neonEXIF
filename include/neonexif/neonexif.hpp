@@ -594,9 +594,9 @@ struct ExifIFD {
 
   Tag<std::array<rational64u, 4>> lens_specification;  ///< (MinFocalLen, MaxFocalLen, MinFNum@MinFL, MinFNum@MaxFL)
   Tag<CharData> lens_make;
-  Tag<CharData> lens_model; // Whatever the file says, or the only option identified by NeonEXIF.
+  Tag<CharData> lens_model;  // Whatever the file says, or the only option identified by NeonEXIF.
   Tag<CharData> lens_serial_number;
-  Tag<vla<std::string_view, 8>> possible_lenses; // All options identified by NeonEXIF.
+  Tag<vla<std::string_view, 8>> possible_lenses;  // All options identified by NeonEXIF.
 
   Tag<CharData> image_title;
   Tag<CharData> photographer;
