@@ -137,6 +137,8 @@ void print_image(const nexif::ImageData &id)
   print_tag(id, planar_configuration);
   print_tag(id, black_level);
   print_tag(id, white_level);
+  print_tag(id, default_crop_origin);
+  print_tag(id, default_crop_size);
 }
 
 int main(int argc, char **argv)
@@ -199,6 +201,17 @@ int main(int argc, char **argv)
       for (uint32_t i = 0; i < exif.white_balance_presets.kelvin.num; ++i) {
         const nexif::WhiteBalanceAtKelvin &k = exif.white_balance_presets.kelvin.values[i];
         std::cout << " -> " << k.kelvin << " K = " << k.neutral << "\n";
+      }
+
+      if (exif.lens_correction) {
+        const nexif::RadialLensCorrection &lc = exif.lens_correction.value;
+        std::printf("Lens correction: %u knots, radius 1 = half diagonal of %g x %g at %g, %g\n", lc.num_knots, lc.ref_width,
+                    lc.ref_height, lc.ref_x, lc.ref_y);
+        for (uint32_t i = 0; i < lc.num_knots; ++i) {
+          std::printf(" -> r %.3f: distortion %.5f  CA red %.6f blue %.6f  vignetting %.4f\n", lc.radius[i], lc.distortion[i],
+                      lc.has_chromatic_aberration ? lc.ca_red[i] : 1.0f, lc.has_chromatic_aberration ? lc.ca_blue[i] : 1.0f,
+                      lc.has_vignetting ? lc.vignetting[i] : 1.0f);
+        }
       }
 
       std::printf("EXIF:\n");

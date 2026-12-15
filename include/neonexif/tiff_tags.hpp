@@ -53,6 +53,11 @@ x(0xc626, IFD_01 , SRATIONAL, rational64s, reduction_matrix_2         , count_li
 x(0xc627, IFD_01 , RATIONAL , rational64u, analog_balance             , count_limvar<4>      )    \
 x(0xc628, IFD_01 , RATIONAL , rational64u, as_shot_neutral            , count_limvar<4>      )    \
 x(0xc629, IFD_01 , RATIONAL , rational64u, as_shot_white_xy           , count_fixed<2>       )    \
+x(0xc61f, IFD_01 , LONG     , uint32_t   , default_crop_origin        , count_fixed<2>       )    \
+x(0xc620, IFD_01 , LONG     , uint32_t   , default_crop_size          , count_fixed<2>       )    \
+x(0x7032, IFD_01 , SSHORT   , int16_t    , vignetting_corr_params     , count_limvar<17>     )    \
+x(0x7035, IFD_01 , SSHORT   , int16_t    , chromatic_aberration_corr_params, count_limvar<33>)    \
+x(0x7037, IFD_01 , SSHORT   , int16_t    , distortion_corr_params     , count_limvar<17>     )    \
 x(0xc65a, IFD_01 , SHORT    , Illuminant , calibration_illuminant_1   , count_scalar         )    \
 x(0xc65b, IFD_01 , SHORT    , Illuminant , calibration_illuminant_2   , count_scalar         )    \
 x(0xc634, IFD_01 , BYTE     , uint8_t    , dng_private_data           , count_var            )    \

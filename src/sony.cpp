@@ -3,6 +3,7 @@
 #include "neonexif/tag_helpers.hpp"
 #include "sub_ifds.hpp"
 
+#include <cmath>
 #include <memory>
 
 // Sony writes its private data in an SR2 block: DNGPrivateData (0xc634) in IFD0
@@ -364,6 +365,50 @@ void finish(ExifData &data)
   if (!raw) {
     return;
   }
+
+  // The lens corrections, as darktable decodes them (src/iop/lens.cc): n
+  // knots at radius (i + 0.5) / (n - 1) of the half diagonal of the image
+  // shown (the default crop); distortion 1 + d / 2^14, the red and blue
+  // radius further times 1 + c / 2^21, the brightness
+  // 2^(0.5 - 2^(v / 2^13 - 1)).
+  const auto &dp = mn->distortion_corr_params;
+  const auto &cp = mn->chromatic_aberration_corr_params;
+  const auto &vp = mn->vignetting_corr_params;
+  const uint32_t n = dp && dp.value.num > 0 ? uint32_t(dp.value.values[0]) : 0;
+  if (n >= 2 && n <= RadialLensCorrection::max_knots && dp.value.num >= n + 1 && raw->image_width && raw->image_height) {
+    RadialLensCorrection lc;
+    lc.num_knots = n;
+    if (raw->default_crop_origin && raw->default_crop_size) {
+      lc.ref_x = float(raw->default_crop_origin.value[0]);
+      lc.ref_y = float(raw->default_crop_origin.value[1]);
+      lc.ref_width = float(raw->default_crop_size.value[0]);
+      lc.ref_height = float(raw->default_crop_size.value[1]);
+    } else {
+      lc.ref_width = float(raw->image_width.value);
+      lc.ref_height = float(raw->image_height.value);
+    }
+    lc.has_distortion = true;
+    for (uint32_t i = 0; i < n; ++i) {
+      lc.radius[i] = (float(i) + 0.5f) / float(n - 1);
+      lc.distortion[i] = float(dp.value.values[i + 1]) / float(1 << 14) + 1.0f;
+    }
+    if (cp && cp.value.num >= 2 * n + 1 && uint32_t(cp.value.values[0]) == 2 * n) {
+      lc.has_chromatic_aberration = true;
+      for (uint32_t i = 0; i < n; ++i) {
+        lc.ca_red[i] = float(cp.value.values[i + 1]) / float(1 << 21) + 1.0f;
+        lc.ca_blue[i] = float(cp.value.values[n + i + 1]) / float(1 << 21) + 1.0f;
+      }
+    }
+    if (vp && vp.value.num >= n + 1 && uint32_t(vp.value.values[0]) == n) {
+      lc.has_vignetting = true;
+      for (uint32_t i = 0; i < n; ++i) {
+        lc.vignetting[i] = std::exp2(0.5f - std::exp2(float(vp.value.values[i + 1]) / float(1 << 13) - 1.0f));
+      }
+    }
+    data.lens_correction = lc;
+    data.lens_correction.parsed_from = dp.parsed_from;
+  }
+
   // The SR2 levels are on a 14-bit scale; as rawspeed, bring them to that of
   // 12-bit raws.
   const int shift = (raw->bits_per_sample && raw->bits_per_sample.value.num > 0 && raw->bits_per_sample.value.values[0] == 12) ? 2 : 0;

@@ -339,6 +339,18 @@ std::optional<ParseError> parse_tiff_ifd(Reader &r, ExifData &data, uint32_t ifd
         PARSE_IFD0_TAG(strip_byte_counts);
         PARSE_IFD0_TAG(data_offset);
         PARSE_IFD0_TAG(data_length);
+        PARSE_IFD0_TAG(default_crop_origin);
+        PARSE_IFD0_TAG(default_crop_size);
+      }
+      if ((ifd_type & IFD_01) && data.make.value.view().starts_with("SONY")) {
+        // Sony's lens corrections, in the raw image's IFD.
+        SonyMakernote *mn = std::get_if<SonyMakernote>(&data.makernote);
+        if (!mn) {
+          mn = &data.makernote.emplace<SonyMakernote>();
+        }
+        NEXIF_PARSE_TAG((*mn), vignetting_corr_params, entry, IFD_01);
+        NEXIF_PARSE_TAG((*mn), chromatic_aberration_corr_params, entry, IFD_01);
+        NEXIF_PARSE_TAG((*mn), distortion_corr_params, entry, IFD_01);
       }
 #undef PARSE_IFD0_TAG
     }

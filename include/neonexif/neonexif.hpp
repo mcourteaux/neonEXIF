@@ -583,6 +583,30 @@ struct ImageData {
   // As DNG's BlackLevel and WhiteLevel: in units of the raw samples.
   Tag<std::array<uint16_t, 4>> black_level;  ///< Per position of the 2x2 CFA repeat, row by row.
   Tag<uint16_t> white_level;                 ///< The level at which a raw sample clips.
+
+  // DNG's DefaultCropOrigin and DefaultCropSize: the part of the image to show.
+  Tag<std::array<uint32_t, 2>> default_crop_origin;
+  Tag<std::array<uint32_t, 2>> default_crop_size;
+};
+
+/// The lens corrections a camera computed for its raw image, as curves over
+/// the radius, linear between the knots (the control points: the radii the
+/// camera gives values at). The radius is 0 at the centre of the reference
+/// rectangle (in the raw image's pixels) and 1 at its half diagonal.
+struct RadialLensCorrection {
+  static constexpr int max_knots = 16;
+  float ref_x{0}, ref_y{0}, ref_width{0}, ref_height{0};
+  uint32_t num_knots{0};
+  std::array<float, max_knots> radius{};
+  /// An output pixel at radius r shows the image at radius r * distortion (green).
+  std::array<float, max_knots> distortion{};
+  /// Lateral chromatic aberration: red and blue are found at radius r * distortion * ca_red (ca_blue).
+  std::array<float, max_knots> ca_red{}, ca_blue{};
+  /// The brightness relative to the centre: divide by it to correct.
+  std::array<float, max_knots> vignetting{};
+  bool has_distortion{false};
+  bool has_chromatic_aberration{false};
+  bool has_vignetting{false};
 };
 
 struct ExifIFD {
@@ -683,6 +707,12 @@ struct SonyMakernote {
   Tag<rational64u> max_focal_length;
   Tag<rational64u> max_aperture_at_min_focal;
   Tag<rational64u> max_aperture_at_max_focal;
+
+  // In the raw image's IFD (not encrypted), as the camera wrote them: a count
+  // of knots n, then n values (vignetting, distortion) or 2n (red, then blue).
+  Tag<vla<int16_t, 17>> vignetting_corr_params;
+  Tag<vla<int16_t, 33>> chromatic_aberration_corr_params;
+  Tag<vla<int16_t, 17>> distortion_corr_params;
 };
 
 struct ExifData {
@@ -714,6 +744,7 @@ struct ExifData {
   Tag<std::array<rational64u, 2>> as_shot_white_xy;
   Tag<vla<rational64u, 4>> analog_balance;
   WhiteBalancePresets white_balance_presets;
+  Tag<RadialLensCorrection> lens_correction;  ///< What the camera computed for this shot's lens and settings.
 
   Tag<rational64s> apex_aperture_value;
   Tag<rational64s> apex_shutter_speed_value;
