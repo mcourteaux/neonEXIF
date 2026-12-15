@@ -157,6 +157,139 @@ float f_number_from_aperture(float aperture_val)
   return std::exp2(aperture_val * 0.5f);
 }
 
+/// Where a ColorData block (0x4001) keeps its white balances, in 16-bit words
+/// (ExifTool's Canon.pm ColorData tables). Each is R, G, G, B levels and then
+/// its colour temperature. The presets follow each other 5 words apart:
+/// daylight, shade, cloudy, tungsten, fluorescent, kelvin (if any), flash.
+/// The layout is chosen by the block's count, as ExifTool does, and where one
+/// count holds several layouts, by its version (word 0).
+struct ColorDataLayout {
+  uint16_t counts[9];
+  int16_t version;  ///< The only version this layout is for; any_version for all.
+  uint16_t as_shot, auto_, daylight;
+  bool has_kelvin;
+};
+constexpr int16_t any_version = INT16_MIN;
+constexpr uint16_t color_data_stride = 5;
+
+// Only the layouts verified on sample files. Not here: ColorData5 version -4
+// (M5/M6/M100, G7XmkII), ColorData9 (M50, R, RP), 10 (R5, R6, 1DXmkIII),
+// 12 (R1, R5mkII, R50V).
+// clang-format off
+constexpr ColorDataLayout color_data_layouts[] = {
+  {{582},                                              any_version, 0x19, 0x1e, 0x23, false},  // 1: 20D, 350D
+  {{653},                                              any_version, 0x22, 0x18, 0x27, true},   // 2: 1DmkII, 1DsmkII
+  {{796},                                              any_version, 0x3f, 0x44, 0x4e, true},   // 3: 1DmkIIN, 5D, 30D, 400D
+  {{692, 674, 702, 1227, 1250, 1251, 1337, 1338, 1346}, any_version, 0x3f, 0x44, 0x53, true},   // 4: 40D .. 60D, 7D, 1DmkIII/IV
+  {{5120},                                             -3,          0x47, 0x4c, 0x5b, true},   // 5: PowerShots, M3
+  {{1273, 1275},                                       any_version, 0x3f, 0x44, 0x67, true},   // 6: 600D, 1200D
+  {{1312, 1313, 1316, 1506},                           any_version, 0x3f, 0x44, 0x80, true},   // 7: 5DmkIII, 6D, 1DX, 7xxD, M
+  {{1560, 1592, 1353, 1602},                           any_version, 0x3f, 0x44, 0x85, true},   // 8: 5DS, 80D, 5DmkIV, 200D
+  {{3778, 3973},                                       48,          0x69, 0x6e, 0xcd, true},   // 11: R7, R10, R50, R6mkII
+  {{3973},                                             34,          0x69, 0x6e, 0xcd, true},   // 11: R3
+};
+// clang-format on
+
+/// A white balance as RGGB levels, turned into a neutral: green (the mean of
+/// both) over the channel, so green is 1. Unset when a level is not positive.
+Tag<vla<rational64u, 4>> neutral_from_rggb(const std::array<int16_t, 4> &l, uint16_t parsed_from)
+{
+  Tag<vla<rational64u, 4>> t;
+  int32_t g_sum = int32_t(l[1]) + int32_t(l[2]);
+  if (l[0] <= 0 || l[1] <= 0 || l[2] <= 0 || l[3] <= 0) {
+    return t;
+  }
+  t.value.push_back({uint32_t(g_sum), uint32_t(2 * l[0])});
+  t.value.push_back({1, 1});
+  t.value.push_back({uint32_t(g_sum), uint32_t(2 * l[3])});
+  t.is_set = true;
+  t.parsed_from = parsed_from;
+  return t;
+}
+
+/// Reads the white balances out of the ColorData block. Leaves everything
+/// unset for a layout it does not know.
+std::optional<ParseError> parse_color_data(Reader &r, const tiff::ifd_entry &entry, ExifData &data, CanonMakernote &mn)
+{
+  if (entry.size() < 2) {
+    return std::nullopt;
+  }
+  DECL_OR_RETURN(int16_t, version, tiff::fetch_entry_value_raw_offset<int16_t>(entry, 0, r));
+  mn.color_data_version = version;
+  mn.color_data_version.parsed_from = entry.tag;
+
+  const ColorDataLayout *layout = nullptr;
+  for (const ColorDataLayout &l : color_data_layouts) {
+    bool count_matches = false;
+    for (uint16_t c : l.counts) {
+      count_matches |= c != 0 && c == entry.count;
+    }
+    if (count_matches && (l.version == any_version || l.version == version)) {
+      layout = &l;
+      break;
+    }
+  }
+  if (!layout) {
+    DEBUG_PRINT("ColorData: unknown layout (count %u, version %d)", entry.count, version);
+    return std::nullopt;
+  }
+
+  // Words, as R, G, G, B levels then colour temperature.
+  struct Levels {
+    std::array<int16_t, 4> rggb;
+    int16_t kelvin;
+  };
+  const auto read_levels = [&](uint16_t word) -> ParseResult<Levels> {
+    Levels lv;
+    for (int i = 0; i < 5; ++i) {
+      DECL_OR_RETURN(int16_t, v, tiff::fetch_entry_value_raw_offset<int16_t>(entry, 2 * (word + i), r));
+      (i < 4 ? lv.rggb[i] : lv.kelvin) = v;
+    }
+    return lv;
+  };
+
+  DECL_OR_RETURN(Levels, as_shot, read_levels(layout->as_shot));
+  DECL_OR_RETURN(Levels, auto_, read_levels(layout->auto_));
+  mn.wb_levels = as_shot.rggb;
+  mn.wb_levels.parsed_from = entry.tag;
+  mn.wb_levels_auto = auto_.rggb;
+  mn.wb_levels_auto.parsed_from = entry.tag;
+  if (!data.as_shot_neutral) {
+    data.as_shot_neutral = neutral_from_rggb(as_shot.rggb, entry.tag);
+  }
+  if (!data.auto_neutral) {
+    data.auto_neutral = neutral_from_rggb(auto_.rggb, entry.tag);
+  }
+
+  // Canon's single fluorescent is none of EXIF's fluorescent classes: it goes
+  // by its colour temperature, as does the Kelvin preset.
+  WhiteBalancePresets &presets = data.white_balance_presets;
+  Tag<vla<rational64u, 4>> *named[] = {
+    &presets.daylight, &presets.shade, &presets.cloudy, &presets.tungsten, nullptr, nullptr, &presets.flash
+  };
+  uint16_t word = layout->daylight;
+  for (int i = 0; i < 7; ++i) {
+    bool is_kelvin = i == 5;
+    if (is_kelvin && !layout->has_kelvin) {
+      continue;
+    }
+    DECL_OR_RETURN(Levels, lv, read_levels(word));
+    word += color_data_stride;
+    Tag<vla<rational64u, 4>> neutral = neutral_from_rggb(lv.rggb, entry.tag);
+    if (!neutral) {
+      continue;
+    }
+    if (named[i]) {
+      if (!named[i]->is_set) {
+        *named[i] = neutral;
+      }
+    } else if (lv.kelvin > 0 && presets.kelvin.num < presets.kelvin.values.size()) {
+      presets.kelvin.push_back({uint16_t(lv.kelvin), neutral.value});
+    }
+  }
+  return std::nullopt;
+}
+
 std::optional<ParseError> parse_makernote(Reader &r, ExifData &data)
 {
   DEBUG_PRINT("Parse Canon Makernote");
@@ -223,6 +356,10 @@ std::optional<ParseError> parse_makernote(Reader &r, ExifData &data)
             break;
           }
         }
+      }
+    } else if (entry.tag == 0x4001) {
+      if (auto error = parse_color_data(r, entry, data, mn)) {
+        LOG_WARNING(r, error->message, error->what);
       }
     } else if (entry.tag == canon::tag_lens_model::TagId) {
       if (auto result = tiff::parse_tag<canon::tag_lens_model>(r, data.exif.lens_model, entry)) {
@@ -324,6 +461,25 @@ std::optional<ParseError> parse_makernote(Reader &r, ExifData &data)
   }
 
   return {};
+}
+
+std::optional<ParseError> parse_timed_makernote(Reader &r, ExifData &data)
+{
+  DEBUG_PRINT("Parse Canon timed Makernote");
+  CanonMakernote *mn = std::get_if<CanonMakernote>(&data.makernote);
+  if (!mn) {
+    mn = &data.makernote.emplace<CanonMakernote>();
+  }
+  ASSERT_OR_PARSE_ERROR(r.ptr + 2 <= r.file_length, CORRUPT_DATA, "timed MakerNote out of bounds", nullptr);
+  uint16_t num_entries = r.read_u16();
+  ASSERT_OR_PARSE_ERROR(uint64_t(r.ptr) + num_entries * tiff::ifd_entry::BINARY_SIZE <= r.file_length, CORRUPT_DATA, "timed MakerNote out of bounds", nullptr);
+  for (int i = 0; i < num_entries; ++i) {
+    tiff::ifd_entry entry = tiff::read_ifd_entry(r);
+    if (entry.tag == 0x4001 && !mn->color_data_version) {
+      return parse_color_data(r, entry, data, *mn);
+    }
+  }
+  return std::nullopt;
 }
 
 }  // namespace makernote::canon

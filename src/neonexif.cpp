@@ -188,6 +188,56 @@ std::optional<Box> find_box(const char *data, size_t begin, size_t end, const ch
   return std::nullopt;
 }
 
+/// The first sample of the CR3's timed metadata track (the trak whose sample
+/// description is 'CTMD'): moov > trak > mdia > minf > stbl, with the sample's
+/// size in stsz and its offset in co64 (or stco).
+std::optional<Box> find_ctmd_sample(const char *data, size_t file_length, Box moov)
+{
+  for (size_t pos = moov.payload; pos < moov.payload + moov.length;) {
+    std::optional<Box> trak = find_box(data, pos, moov.payload + moov.length, "trak");
+    if (!trak) {
+      return std::nullopt;
+    }
+    pos = trak->payload + trak->length;
+    std::optional<Box> mdia = find_box(data, trak->payload, trak->payload + trak->length, "mdia");
+    std::optional<Box> minf = mdia ? find_box(data, mdia->payload, mdia->payload + mdia->length, "minf") : std::nullopt;
+    std::optional<Box> stbl = minf ? find_box(data, minf->payload, minf->payload + minf->length, "stbl") : std::nullopt;
+    if (!stbl) {
+      continue;
+    }
+    const size_t sbegin = stbl->payload, send = stbl->payload + stbl->length;
+    // stsd, stsz, stco and co64 are full boxes: 4 bytes of version and flags first.
+    std::optional<Box> stsd = find_box(data, sbegin, send, "stsd");
+    if (!stsd || stsd->length < 8 || !find_box(data, stsd->payload + 8, stsd->payload + stsd->length, "CTMD")) {
+      continue;
+    }
+    std::optional<Box> stsz = find_box(data, sbegin, send, "stsz");
+    if (!stsz || stsz->length < 12) {
+      return std::nullopt;
+    }
+    uint32_t size = load_u32_be(data + stsz->payload + 4);  // 0: sizes per sample follow the count
+    if (size == 0) {
+      if (stsz->length < 16 || load_u32_be(data + stsz->payload + 8) == 0) {
+        return std::nullopt;
+      }
+      size = load_u32_be(data + stsz->payload + 12);
+    }
+    uint64_t offset;
+    if (std::optional<Box> co64 = find_box(data, sbegin, send, "co64"); co64 && co64->length >= 16) {
+      offset = uint64_t(load_u32_be(data + co64->payload + 8)) << 32 | load_u32_be(data + co64->payload + 12);
+    } else if (std::optional<Box> stco = find_box(data, sbegin, send, "stco"); stco && stco->length >= 12) {
+      offset = load_u32_be(data + stco->payload + 8);
+    } else {
+      return std::nullopt;
+    }
+    if (offset > file_length || size > file_length - offset) {
+      return std::nullopt;
+    }
+    return Box{size_t(offset), size};
+  }
+  return std::nullopt;
+}
+
 /// A TIFF structure embedded in a CR3 CMT box: its byte order and root IFD
 /// offset, relative to the box's payload.
 std::optional<ParseError> open_embedded_tiff(Reader &tr, uint32_t *root_ifd)
@@ -425,6 +475,52 @@ std::optional<ParseError> read_exif(
           if (auto error = makernote::canon::parse_makernote(tr, data)) {
             r.warnings.emplace_back(error->message, error->what);
           }
+        }
+      }
+      // The timed metadata: records of {u32 size, u16 type, 6 bytes, payload},
+      // little-endian. Types 7 to 9 hold {u32 size, u32 tag, TIFF} records, of
+      // which tag 0x927c is a MakerNote: on the R-series bodies, the only one
+      // with the ColorData (white balances).
+      if (std::optional<Box> ctmd = find_ctmd_sample(r.data, r.file_length, *moov)) {
+        const char *c = r.data + ctmd->payload;
+        const auto u32_le = [](const char *p) {
+          const uint8_t *b = (const uint8_t *)p;
+          return uint32_t(b[0]) | uint32_t(b[1]) << 8 | uint32_t(b[2]) << 16 | uint32_t(b[3]) << 24;
+        };
+        constexpr uint32_t record_header = 12, exif_info_header = 8, tag_makernote = 0x927c;
+        for (size_t pos = 0; pos + record_header <= ctmd->length;) {
+          uint32_t size = u32_le(c + pos);
+          uint16_t type = uint16_t(uint8_t(c[pos + 4]) | uint8_t(c[pos + 5]) << 8);
+          if (size < record_header || size > ctmd->length - pos) {
+            break;
+          }
+          if (type >= 7 && type <= 9) {
+            for (size_t q = pos + record_header; q + exif_info_header <= pos + size;) {
+              uint32_t len = u32_le(c + q);
+              if (len < exif_info_header || len > pos + size - q) {
+                break;
+              }
+              if (u32_le(c + q + 4) == tag_makernote) {
+                Reader tr{r.warnings};
+                tr.data = c + q + exif_info_header;
+                tr.file_length = len - exif_info_header;
+                tr.exif_data = &data;
+                uint32_t ifd;
+                std::optional<ParseError> error = open_embedded_tiff(tr, &ifd);
+                if (!error) {
+                  error = tr.seek(ifd);
+                }
+                if (!error) {
+                  error = makernote::canon::parse_timed_makernote(tr, data);
+                }
+                if (error) {
+                  r.warnings.emplace_back(error->message, error->what);
+                }
+              }
+              q += len;
+            }
+          }
+          pos += size;
         }
       }
       // CMT4 holds GPS, which no other format parses either.

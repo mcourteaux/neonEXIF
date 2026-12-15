@@ -19,6 +19,9 @@ std::optional<ParseError> parse_exif_ifd(Reader &r, ExifData &data, uint32_t exi
 
 namespace makernote::canon {
 std::optional<ParseError> parse_makernote(Reader &r, ExifData &data);
+/// A MakerNote IFD from a CR3's timed metadata (CTMD): only its ColorData,
+/// which the R-series bodies write there instead of in CMT3.
+std::optional<ParseError> parse_timed_makernote(Reader &r, ExifData &data);
 }  // namespace makernote::canon
 
 namespace makernote::nikon {

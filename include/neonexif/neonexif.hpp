@@ -694,6 +694,11 @@ struct CanonMakernote {
   Tag<uint32_t> serial_number;
   Tag<CharData> internal_serial_number;
   Tag<CharData> lens_serial_number;
+
+  // From the ColorData block (0x4001), as the camera wrote them: R, G, G, B.
+  Tag<int16_t> color_data_version;
+  Tag<std::array<int16_t, 4>> wb_levels;  ///< As shot.
+  Tag<std::array<int16_t, 4>> wb_levels_auto;
 };
 
 struct SonyMakernote {
