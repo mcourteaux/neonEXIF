@@ -176,7 +176,8 @@ enum FileType {
   JPEG,
   FUJIFILM_RAF,
   MRW,
-  SIGMA_FOVB
+  SIGMA_FOVB,
+  CANON_CR3
 };
 enum FileTypeVariant {
   STANDARD,
@@ -193,6 +194,7 @@ inline const char *to_str(FileType ft)
     case FUJIFILM_RAF: return "RAF";
     case MRW: return "MRW";
     case SIGMA_FOVB: return "FOVb";
+    case CANON_CR3: return "CR3";
   }
   std::abort();
 }
@@ -216,6 +218,7 @@ inline const char *to_str(FileType ft, FileTypeVariant v)
     case FUJIFILM_RAF: return "RAF";
     case MRW: return "MRW";
     case SIGMA_FOVB: return "FOVb";
+    case CANON_CR3: return "CR3";
   }
   std::abort();
 }

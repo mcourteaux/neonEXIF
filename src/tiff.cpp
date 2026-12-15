@@ -1,6 +1,7 @@
 #include "neonexif/tiff.hpp"
 #include "neonexif/tiff_tags.hpp"
 #include "neonexif/reader.hpp"
+#include "sub_ifds.hpp"
 
 #include <cassert>
 #include <cstring>
@@ -8,12 +9,6 @@
 #include <bit>
 
 namespace nexif {
-namespace makernote::nikon {
-std::optional<ParseError> parse_makernote(Reader &r, ExifData &data);
-}
-namespace makernote::canon {
-std::optional<ParseError> parse_makernote(Reader &r, ExifData &data);
-}
 
 namespace tiff {
 
