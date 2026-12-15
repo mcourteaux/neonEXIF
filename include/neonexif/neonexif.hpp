@@ -579,6 +579,10 @@ struct ImageData {
   Tag<uint32_t> rows_per_strip;
   Tag<vla<uint32_t, 32>> strip_offsets;
   Tag<vla<uint32_t, 32>> strip_byte_counts;
+
+  // As DNG's BlackLevel and WhiteLevel: in units of the raw samples.
+  Tag<std::array<uint16_t, 4>> black_level;  ///< Per position of the 2x2 CFA repeat, row by row.
+  Tag<uint16_t> white_level;                 ///< The level at which a raw sample clips.
 };
 
 struct ExifIFD {
@@ -607,6 +611,28 @@ struct ExifIFD {
   Tag<CharData> raw_developing_software;
   Tag<CharData> image_editing_software;
   Tag<CharData> metadata_editing_software;
+};
+
+/// A white balance at a fixed colour temperature, as a camera's preset has it.
+struct WhiteBalanceAtKelvin {
+  uint16_t kelvin;
+  vla<rational64u, 4> neutral;  ///< As ExifData::as_shot_neutral.
+};
+
+/// The camera's own white balance presets, each in the format of ExifData::as_shot_neutral.
+/// The fluorescent ones are the EXIF LightSource classes, with their colour temperatures.
+struct WhiteBalancePresets {
+  Tag<vla<rational64u, 4>> daylight;
+  Tag<vla<rational64u, 4>> cloudy;
+  Tag<vla<rational64u, 4>> shade;
+  Tag<vla<rational64u, 4>> tungsten;
+  Tag<vla<rational64u, 4>> flash;
+  Tag<vla<rational64u, 4>> fluorescent_daylight;    ///< D: 5700 - 7100 K
+  Tag<vla<rational64u, 4>> fluorescent_day_white;   ///< N: 4600 - 5500 K
+  Tag<vla<rational64u, 4>> fluorescent_cool_white;  ///< W: 3800 - 4500 K
+  Tag<vla<rational64u, 4>> fluorescent_white;       ///< WW: 3250 - 3800 K
+  Tag<vla<rational64u, 4>> fluorescent_warm_white;  ///< L: 2600 - 3250 K
+  vla<WhiteBalanceAtKelvin, 8> kelvin;              ///< In the order the file lists them.
 };
 
 struct NikonMakernote {
@@ -646,6 +672,19 @@ struct CanonMakernote {
   Tag<CharData> lens_serial_number;
 };
 
+struct SonyMakernote {
+  // From the encrypted SR2 block (DNGPrivateData), as the camera wrote them.
+  // The levels are on a 14-bit scale, whatever the raw's bit depth.
+  Tag<std::array<uint16_t, 4>> black_level;  ///< R, G, G, B.
+  Tag<vla<uint16_t, 3>> white_level;         ///< R, G, B.
+  Tag<std::array<int16_t, 4>> wb_levels;     ///< As shot: R, G, G, B.
+  Tag<std::array<int16_t, 4>> wb_levels_auto;
+  Tag<rational64u> min_focal_length;
+  Tag<rational64u> max_focal_length;
+  Tag<rational64u> max_aperture_at_min_focal;
+  Tag<rational64u> max_aperture_at_max_focal;
+};
+
 struct ExifData {
   FileType file_type;
   FileTypeVariant file_type_variant;
@@ -671,8 +710,10 @@ struct ExifData {
   Tag<Illuminant> calibration_illuminant_1;
   Tag<Illuminant> calibration_illuminant_2;
   Tag<vla<rational64u, 4>> as_shot_neutral;
+  Tag<vla<rational64u, 4>> auto_neutral;  ///< What the camera's auto white balance chose, as as_shot_neutral.
   Tag<std::array<rational64u, 2>> as_shot_white_xy;
   Tag<vla<rational64u, 4>> analog_balance;
+  WhiteBalancePresets white_balance_presets;
 
   Tag<rational64s> apex_aperture_value;
   Tag<rational64s> apex_shutter_speed_value;
@@ -683,6 +724,7 @@ struct ExifData {
   std::variant<std::monostate
     , NikonMakernote
     , CanonMakernote
+    , SonyMakernote
   > makernote;
   // clang-format on
 

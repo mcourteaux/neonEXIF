@@ -20,7 +20,7 @@ Currently the parsing-support status looks like this:
 | .DNG (Adobe TIFF)                  | ✅        | N/A          |
 | .NEF (Nikon TIFF)                  | ✅        | 🟧           |
 | .CR2 (Canon TIFF)                  | ✅        | 🟧           |
-| .ARW (Sony TIFF)                   | ✅        | ❌ (planned) |
+| .ARW (Sony TIFF)                   | ✅        | 🟧 (SR2)     |
 | .RAF (Fujifilm TIFF)               | ✅        | ❌           |
 | .MRW (Standard, Minolta)           | 🟧        | ❌           |
 | .MRW (Non-standard, Minolta)       | ❌        | ❌           |

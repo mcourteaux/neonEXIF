@@ -1,8 +1,9 @@
 #pragma once
 
 // The IFDs reached through a pointer tag from another IFD (the EXIF IFD, the
-// MakerNotes), parsed on their own: the TIFF walk enters them through these,
-// and so do containers that hand out such blocks directly (CR3's CMT boxes).
+// MakerNotes, Sony's SR2Private), parsed on their own: the TIFF walk enters them
+// through these, and so do containers that hand out such blocks directly (CR3's
+// CMT boxes).
 
 #include "neonexif/neonexif.hpp"
 #include "neonexif/reader.hpp"
@@ -23,5 +24,13 @@ std::optional<ParseError> parse_makernote(Reader &r, ExifData &data);
 namespace makernote::nikon {
 std::optional<ParseError> parse_makernote(Reader &r, ExifData &data);
 }  // namespace makernote::nikon
+
+namespace makernote::sony {
+/// SR2Private (at `offset`, from DNGPrivateData) and the encrypted SR2SubIFD it points to.
+std::optional<ParseError> parse_sr2_private(Reader &r, ExifData &data, uint32_t offset);
+/// Once every IFD is read: fills in what also depends on other IFDs (the raw
+/// image's bit depth, the EXIF lens specification).
+void finish(ExifData &data);
+}  // namespace makernote::sony
 
 }  // namespace nexif

@@ -135,6 +135,8 @@ void print_image(const nexif::ImageData &id)
   print_tag(id, strip_byte_counts);
   print_tag(id, rows_per_strip);
   print_tag(id, planar_configuration);
+  print_tag(id, black_level);
+  print_tag(id, white_level);
 }
 
 int main(int argc, char **argv)
@@ -177,10 +179,27 @@ int main(int argc, char **argv)
       print_tag(exif, calibration_illuminant_1);
       print_tag(exif, calibration_illuminant_2);
       print_tag(exif, as_shot_neutral);
+      print_tag(exif, auto_neutral);
       print_tag(exif, as_shot_white_xy);
       print_tag(exif, analog_balance);
       print_tag(exif, apex_aperture_value);
       print_tag(exif, apex_shutter_speed_value);
+
+      std::printf("White balance presets:\n");
+      print_tag(exif.white_balance_presets, daylight);
+      print_tag(exif.white_balance_presets, cloudy);
+      print_tag(exif.white_balance_presets, shade);
+      print_tag(exif.white_balance_presets, tungsten);
+      print_tag(exif.white_balance_presets, flash);
+      print_tag(exif.white_balance_presets, fluorescent_daylight);
+      print_tag(exif.white_balance_presets, fluorescent_day_white);
+      print_tag(exif.white_balance_presets, fluorescent_cool_white);
+      print_tag(exif.white_balance_presets, fluorescent_white);
+      print_tag(exif.white_balance_presets, fluorescent_warm_white);
+      for (uint32_t i = 0; i < exif.white_balance_presets.kelvin.num; ++i) {
+        const nexif::WhiteBalanceAtKelvin &k = exif.white_balance_presets.kelvin.values[i];
+        std::cout << " -> " << k.kelvin << " K = " << k.neutral << "\n";
+      }
 
       std::printf("EXIF:\n");
       print_tag(exif.exif, exposure_time);
@@ -238,6 +257,16 @@ int main(int argc, char **argv)
           print_tag((*canon), max_focal_length);
           print_tag((*canon), serial_number);
           print_tag((*canon), internal_serial_number);
+        } else if (auto *sony = std::get_if<nexif::SonyMakernote>(&exif.makernote)) {
+          std::printf(" (Sony)\n");
+          print_tag((*sony), black_level);
+          print_tag((*sony), white_level);
+          print_tag((*sony), wb_levels);
+          print_tag((*sony), wb_levels_auto);
+          print_tag((*sony), min_focal_length);
+          print_tag((*sony), max_focal_length);
+          print_tag((*sony), max_aperture_at_min_focal);
+          print_tag((*sony), max_aperture_at_max_focal);
         } else {
           std::printf(" (Unknown)\n");
         }

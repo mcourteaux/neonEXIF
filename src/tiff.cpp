@@ -180,6 +180,14 @@ ParseResult<bool> find_subifd(Reader &r, const ifd_entry &entry, const char *tag
     r.subifd_refs.push_back({offset, entry.count, Reader::SubIFDRef::MAKERNOTE});
     return true;
   }
+  if (entry.tag == uint16_t(TagId::dng_private_data) && entry.size() == 4) {
+    // In a DNG this holds Adobe's data itself; four bytes are a Sony ARW's
+    // offset to its SR2Private IFD (checked against the make once it's known).
+    DECL_OR_RETURN(uint32_t, offset, fetch_entry_value_raw_offset<uint32_t>(entry, 0, r));
+    DEBUG_PRINT("Found DNGPrivateData offset: %d", offset);
+    r.subifd_refs.push_back({offset, 0, Reader::SubIFDRef::SONY_SR2});
+    return true;
+  }
   return false;
 }
 #define FIND_SUBIFDS()                                     \
@@ -473,6 +481,21 @@ std::optional<ParseError> read_tiff(Reader &r, ExifData &data)
         }
         break;
       }
+      case Reader::SubIFDRef::SONY_SR2: {
+        if (!data.make.value.view().starts_with("SONY")) {
+          break;
+        }
+        if (auto error = makernote::sony::parse_sr2_private(r, data, next_offset)) {
+          if (r.strict_mode) {
+            return error;
+          } else {
+            r.warnings.emplace_back(error->message, error->what);
+            break;
+          }
+        }
+        ref.parsed = true;
+        break;
+      }
       case Reader::SubIFDRef::GPS:
       case Reader::SubIFDRef::INTEROP:
         // Unsupported!
@@ -481,6 +504,7 @@ std::optional<ParseError> read_tiff(Reader &r, ExifData &data)
     }
   }
 
+  makernote::sony::finish(data);
   return std::nullopt;
 }
 

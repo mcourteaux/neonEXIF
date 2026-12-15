@@ -55,6 +55,7 @@ x(0xc628, IFD_01 , RATIONAL , rational64u, as_shot_neutral            , count_li
 x(0xc629, IFD_01 , RATIONAL , rational64u, as_shot_white_xy           , count_fixed<2>       )    \
 x(0xc65a, IFD_01 , SHORT    , Illuminant , calibration_illuminant_1   , count_scalar         )    \
 x(0xc65b, IFD_01 , SHORT    , Illuminant , calibration_illuminant_2   , count_scalar         )    \
+x(0xc634, IFD_01 , BYTE     , uint8_t    , dng_private_data           , count_var            )    \
 x(0x9201, IFD_01 , SRATIONAL, rational64s, apex_aperture_value        , count_scalar         )    \
 x(0x9202, IFD_01 , SRATIONAL, rational64s, apex_shutter_speed_value   , count_scalar         )
 

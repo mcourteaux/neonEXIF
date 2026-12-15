@@ -127,6 +127,7 @@ struct Reader {
       GPS,
       INTEROP,
       MAKERNOTE,
+      SONY_SR2,
       OTHER
     } type;
     bool parsed{false};
