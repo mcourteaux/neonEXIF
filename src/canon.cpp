@@ -1,6 +1,7 @@
 #include "neonexif/neonexif.hpp"
 #include "neonexif/tiff.hpp"
 #include "neonexif/tag_helpers.hpp"
+#include "sub_ifds.hpp"
 #include <cmath>
 
 #include "canon_lens_id.cpp"

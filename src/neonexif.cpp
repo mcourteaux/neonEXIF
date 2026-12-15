@@ -2,6 +2,7 @@
 #include "neonexif/reader.hpp"
 #include "neonexif/tiff.hpp"
 #include "neonexif/levenshtein.hpp"
+#include "sub_ifds.hpp"
 
 #include <cstring>
 #include <cassert>
@@ -10,13 +11,6 @@
 #include <string_view>
 
 namespace nexif {
-
-namespace tiff {
-std::optional<ParseError> parse_exif_ifd(Reader &r, ExifData &data, uint32_t exif_offset, uint32_t *next_offset);
-}
-namespace makernote::canon {
-std::optional<ParseError> parse_makernote(Reader &r, ExifData &data);
-}
 
 bool debug_print_enabled = false;
 
