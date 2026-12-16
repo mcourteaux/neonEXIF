@@ -284,7 +284,7 @@ std::optional<ParseError> parse_fuji_ifd(Reader &r, ExifData &data, FujifilmMake
         const uint16_t kelvin = standard_illuminant_kelvin(v[3]);
         Tag<vla<rational64u, 4>> neutral = neutral_from_levels(v[1], v[0], 1, v[2], entry.tag);
         if (kelvin && neutral.is_set && presets.kelvin.num < presets.kelvin.values.size()) {
-          presets.kelvin.push_back({kelvin, neutral.value});
+          presets.kelvin.push_back({true, neutral.parsed_from, {kelvin, neutral.value}});
         }
       }
       continue;

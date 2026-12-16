@@ -199,8 +199,9 @@ int main(int argc, char **argv)
       print_tag(exif.white_balance_presets, fluorescent_white);
       print_tag(exif.white_balance_presets, fluorescent_warm_white);
       for (uint32_t i = 0; i < exif.white_balance_presets.kelvin.num; ++i) {
-        const nexif::WhiteBalanceAtKelvin &k = exif.white_balance_presets.kelvin.values[i];
-        std::cout << " -> " << k.kelvin << " K = " << k.neutral << "\n";
+        const nexif::Tag<nexif::WhiteBalanceAtKelvin> &k = exif.white_balance_presets.kelvin.values[i];
+        std::printf(" -> \033[32m%04x\033[0m ", k.parsed_from);
+        std::cout << k.value.kelvin << " K = " << k.value.neutral << "\n";
       }
 
       if (exif.lens_correction) {

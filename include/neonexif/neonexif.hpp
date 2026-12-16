@@ -626,7 +626,7 @@ struct WhiteBalancePresets {
   Tag<vla<rational64u, 4>> fluorescent_cool_white;  ///< W: 3800 - 4500 K
   Tag<vla<rational64u, 4>> fluorescent_white;       ///< WW: 3250 - 3800 K
   Tag<vla<rational64u, 4>> fluorescent_warm_white;  ///< L: 2600 - 3250 K
-  vla<WhiteBalanceAtKelvin, 16> kelvin;             ///< In the order the file lists them.
+  vla<Tag<WhiteBalanceAtKelvin>, 16> kelvin;        ///< In the order the file lists them; each from its own tag.
 };
 
 struct NikonMakernote {

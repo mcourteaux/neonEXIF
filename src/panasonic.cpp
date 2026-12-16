@@ -379,7 +379,7 @@ void finish(ExifData &data)
     if (preset && !preset->is_set) {
       *preset = neutral;
     } else if (kelvin && neutral.is_set && presets.kelvin.num < presets.kelvin.values.size()) {
-      presets.kelvin.push_back({kelvin, neutral.value});
+      presets.kelvin.push_back({true, neutral.parsed_from, {kelvin, neutral.value}});
     }
   }
 

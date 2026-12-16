@@ -285,7 +285,7 @@ std::optional<ParseError> parse_color_data(Reader &r, const tiff::ifd_entry &ent
         *named[i] = neutral;
       }
     } else if (lv.kelvin > 0 && presets.kelvin.num < presets.kelvin.values.size()) {
-      presets.kelvin.push_back({uint16_t(lv.kelvin), neutral.value});
+      presets.kelvin.push_back({true, neutral.parsed_from, {uint16_t(lv.kelvin), neutral.value}});
     }
   }
   return std::nullopt;

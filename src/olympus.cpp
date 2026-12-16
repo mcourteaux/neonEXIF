@@ -395,7 +395,7 @@ std::optional<ParseError> parse_makernote(Reader &r, ExifData &data, uint32_t of
   for (int idx : {0, 1, 2, 3, 5, 7, 8, 9, 11}) {
     Tag<vla<rational64u, 4>> neutral = neutral_from_rb(mn.wb_rb_levels_kelvin[idx]);
     if (neutral && presets.kelvin.num < presets.kelvin.values.size()) {
-      presets.kelvin.push_back({preset_kelvin[idx], neutral.value});
+      presets.kelvin.push_back({true, neutral.parsed_from, {preset_kelvin[idx], neutral.value}});
     }
   }
   return std::nullopt;
