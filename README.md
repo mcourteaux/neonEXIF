@@ -18,7 +18,7 @@ Currently the parsing-support status looks like this:
 | File Type                          | Parsing   | MakerNote    |
 | :--------------------------------- | :-------- | :----------- |
 | .DNG (Adobe TIFF)                  | ✅        | N/A          |
-| .NEF (Nikon TIFF)                  | ✅        | 🟧           |
+| .NEF (Nikon TIFF)                  | ✅        | 🟧 (lens corrections) |
 | .CR2 (Canon TIFF)                  | ✅        | 🟧           |
 | .ARW (Sony TIFF)                   | ✅        | 🟧 (SR2, lens corrections) |
 | .RAF (Fujifilm TIFF)               | ✅        | ❌           |

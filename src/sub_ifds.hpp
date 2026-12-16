@@ -23,6 +23,10 @@ std::optional<ParseError> parse_makernote(Reader &r, ExifData &data);
 
 namespace makernote::nikon {
 std::optional<ParseError> parse_makernote(Reader &r, ExifData &data);
+/// NEFInfo (tag 0xc7d5 of the raw image's IFD, `length` bytes at `offset`): the lens corrections.
+std::optional<ParseError> parse_nef_info(Reader &r, ExifData &data, uint32_t offset, uint32_t length);
+/// Once every IFD is read: lens_correction, from NEFInfo and the raw image's size.
+void finish(ExifData &data);
 }  // namespace makernote::nikon
 
 namespace makernote::sony {

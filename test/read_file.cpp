@@ -262,6 +262,12 @@ int main(int argc, char **argv)
           print_tag((*nikon), lens_mount);
           print_tag((*nikon), f_mount_lens_identifier);
           print_tag((*nikon), z_mount_lens_identifier);
+          print_tag((*nikon), distortion_correction);
+          print_tag((*nikon), distortion_coefficients);
+          print_tag((*nikon), distortion_crop_scale);
+          print_tag((*nikon), vignette_coefficients);
+          print_tag((*nikon), ca_red_coefficients);
+          print_tag((*nikon), ca_blue_coefficients);
         } else if (auto *canon = std::get_if<nexif::CanonMakernote>(&exif.makernote)) {
           std::printf(" (Canon)\n");
           print_tag((*canon), lens_serial_number);
