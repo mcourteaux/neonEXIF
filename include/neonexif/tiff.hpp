@@ -31,6 +31,7 @@ enum class DType : uint16_t {
   SRATIONAL = 10,  // two SLONGs (num/denom).
   FLOAT = 11,      // 32-bit IEEE float
   DOUBLE = 12,     // 64-bit IEEE float
+  IFD = 13,        // a LONG: the offset of a sub-IFD (TIFF-EP; Olympus MakerNotes)
 };
 
 inline const char *to_str(DType d)
@@ -48,6 +49,7 @@ inline const char *to_str(DType d)
     case DType::SRATIONAL: return "SRATIONAL";
     case DType::FLOAT: return "FLOAT";
     case DType::DOUBLE: return "DOUBLE";
+    case DType::IFD: return "IFD";
   }
   return "Unknown";
 }
@@ -62,6 +64,7 @@ inline int32_t size_of_dtype(DType dt)
     case DType::SSHORT:
     case DType::SHORT: return 2;
     case DType::FLOAT:
+    case DType::IFD:
     case DType::LONG:
     case DType::SLONG: return 4;
     case DType::DOUBLE:
