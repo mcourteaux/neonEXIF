@@ -715,6 +715,20 @@ struct SonyMakernote {
   Tag<vla<int16_t, 17>> distortion_corr_params;
 };
 
+struct PanasonicMakernote {
+  // From IFD0 of the RW2, as the camera wrote them.
+  Tag<std::array<uint16_t, 4>> sensor_borders;  ///< Top, left, bottom, right: the image shown, in raw pixels.
+  Tag<std::array<uint16_t, 3>> wb_levels;       ///< As shot: R, G, B (G is 256 or a little above).
+  /// The white balance presets (WBInfo2): EXIF LightSource, then R, G, B (G = 256).
+  Tag<vla<std::array<uint16_t, 4>, 7>> wb_presets;
+  /// DistortionInfo: 16 values, among which the polynomial's coefficients and the
+  /// radius (in raw pixels) it is normalized to.
+  Tag<std::array<int16_t, 16>> distortion_info;
+  // From the CameraIFD (0x120, newer bodies): 1024 = the green level.
+  Tag<uint16_t> wb_red_level_auto;
+  Tag<uint16_t> wb_blue_level_auto;
+};
+
 struct ExifData {
   FileType file_type;
   FileTypeVariant file_type_variant;
@@ -756,6 +770,7 @@ struct ExifData {
     , NikonMakernote
     , CanonMakernote
     , SonyMakernote
+    , PanasonicMakernote
   > makernote;
   // clang-format on
 

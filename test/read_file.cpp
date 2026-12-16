@@ -280,6 +280,17 @@ int main(int argc, char **argv)
           print_tag((*sony), max_focal_length);
           print_tag((*sony), max_aperture_at_min_focal);
           print_tag((*sony), max_aperture_at_max_focal);
+        } else if (auto *panasonic = std::get_if<nexif::PanasonicMakernote>(&exif.makernote)) {
+          std::printf(" (Panasonic)\n");
+          print_tag((*panasonic), sensor_borders);
+          print_tag((*panasonic), wb_levels);
+          print_tag((*panasonic), wb_red_level_auto);
+          print_tag((*panasonic), wb_blue_level_auto);
+          print_tag((*panasonic), distortion_info);
+          for (uint32_t i = 0; i < panasonic->wb_presets.value.num; ++i) {
+            const auto &p = panasonic->wb_presets.value.values[i];
+            std::printf(" -> WB preset: LightSource %u: R %u G %u B %u\n", p[0], p[1], p[2], p[3]);
+          }
         } else {
           std::printf(" (Unknown)\n");
         }

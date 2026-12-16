@@ -290,6 +290,13 @@ std::optional<ParseError> parse_tiff_ifd(Reader &r, ExifData &data, uint32_t ifd
     if (entry.tag == (uint16_t)TagId::subfile_type) {
       // Create new SubIFD!
     }
+    if (r.file_type_variant == TIFF_RW2 && (ifd_type & IFD0)) {
+      // Panasonic's own tags (some numbers clash with standard ones).
+      DECL_OR_RETURN(bool, is_panasonic, makernote::panasonic::parse_rw2_ifd0_entry(r, data, entry));
+      if (is_panasonic) {
+        continue;
+      }
+    }
 #define PARSE_ROOT_TAG(_name) NEXIF_PARSE_TAG(data, _name, entry, IFD_01)
     if (ifd_type & IFD_01) {
       PARSE_ROOT_TAG(copyright);
@@ -517,6 +524,7 @@ std::optional<ParseError> read_tiff(Reader &r, ExifData &data)
   }
 
   makernote::sony::finish(data);
+  makernote::panasonic::finish(data);
   return std::nullopt;
 }
 
