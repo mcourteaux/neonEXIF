@@ -31,6 +31,7 @@ add_library(neonexif STATIC
   "src/nikon.cpp"
   "src/canon.cpp"
   "src/sony.cpp"
+  "src/olympus.cpp"
   "src/from_chars.cpp"
 )
 target_include_directories(neonexif PUBLIC "include/")

@@ -21,6 +21,7 @@ Currently the parsing-support status looks like this:
 | .NEF (Nikon TIFF)                  | ✅        | 🟧           |
 | .CR2 (Canon TIFF)                  | ✅        | 🟧           |
 | .ARW (Sony TIFF)                   | ✅        | 🟧 (SR2, lens corrections) |
+| .ORF (Olympus TIFF)                | ✅        | 🟧 (white balance, lens corrections) |
 | .RAF (Fujifilm TIFF)               | ✅        | ❌           |
 | .MRW (Standard, Minolta)           | 🟧        | ❌           |
 | .MRW (Non-standard, Minolta)       | ❌        | ❌           |

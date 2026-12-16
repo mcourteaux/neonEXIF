@@ -715,6 +715,27 @@ struct SonyMakernote {
   Tag<vla<int16_t, 17>> distortion_corr_params;
 };
 
+struct OlympusMakernote {
+  // As the camera wrote them. White balance levels are the multipliers of red
+  // and blue times 256 (green is 256), from ImageProcessing (0x2040), or from
+  // RawInfo (0x3000) on older compacts.
+  Tag<std::array<uint16_t, 2>> red_blue_balance;  ///< The main IFD's RedBalance and BlueBalance.
+  Tag<std::array<uint16_t, 2>> wb_rb_levels;      ///< As shot.
+  Tag<std::array<uint16_t, 2>> wb_rb_levels_auto;
+  /// The presets at 3000, 3300, 3600, 3900, 4000, 4300, 4500, 4800, 5300, 6000,
+  /// 6600 and 7500 K; those at 4000, 4500 and 6600 K are the fluorescent ones.
+  std::array<Tag<std::array<uint16_t, 2>>, 12> wb_rb_levels_kelvin;
+  std::array<Tag<std::array<uint16_t, 2>>, 4> wb_rb_levels_custom;  ///< CWB1 .. CWB4: measured by the user.
+  Tag<std::array<uint16_t, 2>> wb_rb_levels_flash;
+  Tag<std::array<uint32_t, 4>> crop;  ///< Left, top, width, height of the image shown, in the raw's pixels.
+  /// ImageProcessing 0x150a: k2, k4, k6, s. A pixel at radius r of the image
+  /// shown (1 = its half diagonal) shows the raw at r s (1 + k2 (r s)^2 + k4 (r s)^4 + k6 (r s)^6).
+  Tag<std::array<float, 4>> distortion_params;
+  /// ImageProcessing 0x150c: red c0, c2, c4, blue c0, c2, c4. At radius R in
+  /// the raw (as above), red is at R (1 + c0 + c2 R^2 + c4 R^4).
+  Tag<std::array<float, 6>> chromatic_aberration_params;
+};
+
 struct ExifData {
   FileType file_type;
   FileTypeVariant file_type_variant;
@@ -756,6 +777,7 @@ struct ExifData {
     , NikonMakernote
     , CanonMakernote
     , SonyMakernote
+    , OlympusMakernote
   > makernote;
   // clang-format on
 

@@ -33,4 +33,11 @@ std::optional<ParseError> parse_sr2_private(Reader &r, ExifData &data, uint32_t 
 void finish(ExifData &data);
 }  // namespace makernote::sony
 
+namespace makernote::olympus {
+/// The MakerNote at `offset` (its "OLYMP\0", "OLYMPUS\0" or "OM SYSTEM\0" header included).
+std::optional<ParseError> parse_makernote(Reader &r, ExifData &data, uint32_t offset, uint32_t length);
+/// Once every IFD is read: fills in what also depends on the raw image's IFD.
+void finish(ExifData &data);
+}  // namespace makernote::olympus
+
 }  // namespace nexif

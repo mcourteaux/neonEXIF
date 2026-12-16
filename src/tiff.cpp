@@ -17,7 +17,7 @@ ifd_entry read_ifd_entry(Reader &r)
   ifd_entry e;
   e.tag = r.read_u16();
   e.type = (DType)r.read_u16();
-  if (!(e.type >= DType::BYTE && e.type <= DType::DOUBLE)) {
+  if (!(e.type >= DType::BYTE && e.type <= DType::IFD)) {
     r.warnings.emplace_back("Unknown IFD entry data type", nullptr);
   };
   e.count = r.read_u32();
@@ -395,6 +395,10 @@ std::optional<ParseError> parse_makernote(Reader &r, ExifData &data, uint32_t of
     return makernote::nikon::parse_makernote(mnr, data);
   }
 
+  if (length >= 10 && (std::memcmp(r.data + offset, "OLYMP", 5) == 0 || std::memcmp(r.data + offset, "OM SYSTEM\0", 10) == 0)) {
+    return makernote::olympus::parse_makernote(r, data, offset, length);
+  }
+
   if (data.make.value.view() == "Canon"sv) {
     RETURN_IF_OPT_ERROR(r.seek(offset));
     return makernote::canon::parse_makernote(r, data);
@@ -517,6 +521,7 @@ std::optional<ParseError> read_tiff(Reader &r, ExifData &data)
   }
 
   makernote::sony::finish(data);
+  makernote::olympus::finish(data);
   return std::nullopt;
 }
 
