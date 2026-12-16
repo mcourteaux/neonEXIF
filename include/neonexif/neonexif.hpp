@@ -684,6 +684,20 @@ struct NikonMakernote {
     One_Mount
   };
   Tag<NikonMount> lens_mount;
+
+  // From NEFInfo (tag 0xc7d5 of the raw image's IFD; Z-series and some others), as
+  // written: polynomials over the radius (1 = the raw image's half diagonal), the
+  // highest power first.
+  Tag<uint8_t> distortion_correction;  ///< 0 no lens, 1 on (optional), 2 off, 3 on (required).
+  /// P(r), r^4..r^0: a raw pixel at radius r belongs at radius r * (1 - P(r)).
+  Tag<std::array<rational64s, 5>> distortion_coefficients;
+  /// The camera's own JPEG is the corrected image enlarged by 1 + this, to fill the frame.
+  Tag<rational64s> distortion_crop_scale;
+  /// r^8..r^0 (the last is 1): a gain over the radius. Unverified: not mapped to lens_correction.
+  Tag<std::array<rational64s, 9>> vignette_coefficients;
+  /// Q(r), r^3..r^0: red (blue) is found at radius r * (1 + Q(r)) of green's.
+  Tag<std::array<rational64s, 4>> ca_red_coefficients;
+  Tag<std::array<rational64s, 4>> ca_blue_coefficients;
 };
 
 struct CanonMakernote {

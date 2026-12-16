@@ -352,6 +352,12 @@ std::optional<ParseError> parse_tiff_ifd(Reader &r, ExifData &data, uint32_t ifd
         NEXIF_PARSE_TAG((*mn), chromatic_aberration_corr_params, entry, IFD_01);
         NEXIF_PARSE_TAG((*mn), distortion_corr_params, entry, IFD_01);
       }
+      if ((ifd_type & IFD_01) && entry.tag == 0xc7d5 && data.make.value.view().starts_with("NIKON")) {
+        // Nikon's NEFInfo, in the raw image's IFD: the lens corrections.
+        if (auto error = makernote::nikon::parse_nef_info(r, data, entry.offset(r), entry.count)) {
+          LOG_WARNING(r, error->message, error->what);
+        }
+      }
 #undef PARSE_IFD0_TAG
     }
     // clang-format on
@@ -522,6 +528,7 @@ std::optional<ParseError> read_tiff(Reader &r, ExifData &data)
 
   makernote::sony::finish(data);
   makernote::olympus::finish(data);
+  makernote::nikon::finish(data);
   return std::nullopt;
 }
 
