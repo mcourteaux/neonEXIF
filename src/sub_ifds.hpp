@@ -51,4 +51,15 @@ std::optional<ParseError> parse_makernote(Reader &r, ExifData &data, uint32_t of
 void finish(ExifData &data);
 }  // namespace makernote::olympus
 
+namespace tiff {
+struct ifd_entry;
+}  // namespace tiff
+
+namespace makernote::panasonic {
+/// One entry of IFD0 of an RW2: true if it is one of Panasonic's that is read.
+ParseResult<bool> parse_rw2_ifd0_entry(Reader &r, ExifData &data, const tiff::ifd_entry &entry);
+/// Once every IFD is read: the white balances and the lens correction.
+void finish(ExifData &data);
+}  // namespace makernote::panasonic
+
 }  // namespace nexif
