@@ -101,20 +101,25 @@ std::ostream &operator<<(std::ostream &o, const std::array<T, C> &array)
   return o;
 }
 
-#define print_tag(data, tag)                             \
-  {                                                      \
-    std::printf(                                         \
-      " -> \033[%dm%04x\033[0m \033[33m" #tag "\033[0m", \
-      data.tag.is_set ? 32 : 31, data.tag.parsed_from    \
-    );                                                   \
-    if (data.tag.is_set) {                               \
-      using t = std::decay_t<decltype(data.tag.value)>;  \
-      std::cout << " = " << data.tag.value;              \
-    } else {                                             \
-      std::cout << " \033[2m(not set)\033[0m";           \
-    }                                                    \
-    std::cout << "\n";                                   \
+std::ostream &operator<<(std::ostream &o, const nexif::WhiteBalanceAtKelvin &wb)
+{
+  return o << wb.kelvin << " K = " << wb.neutral;
+}
+
+/// A tag: the tag it was read from (green when set, red when not), its name and its value.
+template <typename T>
+void print(const char *name, const nexif::Tag<T> &tag)
+{
+  std::printf(" -> \033[%dm%04x\033[0m \033[33m%s\033[0m", tag.is_set ? 32 : 31, tag.parsed_from, name);
+  if (tag.is_set) {
+    std::cout << " = " << tag.value;
+  } else {
+    std::cout << " \033[2m(not set)\033[0m";
   }
+  std::cout << "\n";
+}
+
+#define print_tag(data, tag) print(#tag, data.tag)
 
 void print_image(const nexif::ImageData &id)
 {
@@ -199,9 +204,7 @@ int main(int argc, char **argv)
       print_tag(exif.white_balance_presets, fluorescent_white);
       print_tag(exif.white_balance_presets, fluorescent_warm_white);
       for (uint32_t i = 0; i < exif.white_balance_presets.kelvin.num; ++i) {
-        const nexif::Tag<nexif::WhiteBalanceAtKelvin> &k = exif.white_balance_presets.kelvin.values[i];
-        std::printf(" -> \033[32m%04x\033[0m ", k.parsed_from);
-        std::cout << k.value.kelvin << " K = " << k.value.neutral << "\n";
+        print("kelvin", exif.white_balance_presets.kelvin.values[i]);
       }
 
       if (exif.lens_correction) {
