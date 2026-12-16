@@ -594,7 +594,7 @@ struct ImageData {
 /// camera gives values at). The radius is 0 at the centre of the reference
 /// rectangle (in the raw image's pixels) and 1 at its half diagonal.
 struct RadialLensCorrection {
-  static constexpr int max_knots = 16;
+  static constexpr int max_knots = 32;  ///< 16 can't follow the strongest polynomial distortions (Panasonic, Nikon, Olympus) within 0.05 px
   float ref_x{0}, ref_y{0}, ref_width{0}, ref_height{0};
   uint32_t num_knots{0};
   std::array<float, max_knots> radius{};
@@ -656,7 +656,7 @@ struct WhiteBalancePresets {
   Tag<vla<rational64u, 4>> fluorescent_cool_white;  ///< W: 3800 - 4500 K
   Tag<vla<rational64u, 4>> fluorescent_white;       ///< WW: 3250 - 3800 K
   Tag<vla<rational64u, 4>> fluorescent_warm_white;  ///< L: 2600 - 3250 K
-  vla<WhiteBalanceAtKelvin, 8> kelvin;              ///< In the order the file lists them.
+  vla<WhiteBalanceAtKelvin, 16> kelvin;             ///< In the order the file lists them.
 };
 
 struct NikonMakernote {
