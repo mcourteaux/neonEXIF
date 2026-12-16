@@ -417,6 +417,15 @@ std::optional<ParseError> parse_makernote(Reader &r, ExifData &data, uint32_t of
     return makernote::canon::parse_makernote(r, data);
   }
 
+  std::string_view magic_fujifilm = "FUJIFILM"sv;
+  if (length >= 12 && std::memcmp(r.data + offset, magic_fujifilm.data(), magic_fujifilm.length()) == 0) {
+    Reader mnr(r.warnings);
+    mnr.data = r.data + offset;
+    mnr.file_length = length;
+    mnr.exif_data = &data;
+    return makernote::fujifilm::parse_makernote(mnr, data);
+  }
+
   for (int i = 0; i < std::min(16u, length); ++i) {
     uint8_t byte = r.data[offset + i];
     DEBUG_PRINT(" MakerNote byte %02d: %02x '%c'", i, byte, std::isprint(byte) ? byte : '?');

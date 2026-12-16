@@ -3,6 +3,7 @@
 #include "neonexif/tag_helpers.hpp"
 #include "sub_ifds.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 
@@ -401,8 +402,21 @@ void finish(ExifData &data)
     }
     if (vp && vp.value.num >= n + 1 && uint32_t(vp.value.values[0]) == n) {
       lc.has_vignetting = true;
+      // darktable divides the raw by this before the warp: a curve over the raw's
+      // radius, at the same knots. Ours is over the output radius: the raw's
+      // brightness at r * distortion.
+      float raw_vignetting[RadialLensCorrection::max_knots];
       for (uint32_t i = 0; i < n; ++i) {
-        lc.vignetting[i] = std::exp2(0.5f - std::exp2(float(vp.value.values[i + 1]) / float(1 << 13) - 1.0f));
+        raw_vignetting[i] = std::exp2(0.5f - std::exp2(float(vp.value.values[i + 1]) / float(1 << 13) - 1.0f));
+      }
+      for (uint32_t i = 0; i < n; ++i) {
+        const float r = lc.radius[i] * lc.distortion[i];
+        uint32_t j = 1;
+        while (j < n - 1 && lc.radius[j] < r) {
+          ++j;
+        }
+        const float t = std::clamp((r - lc.radius[j - 1]) / (lc.radius[j] - lc.radius[j - 1]), 0.0f, 1.0f);
+        lc.vignetting[i] = r <= lc.radius[0] ? raw_vignetting[0] : raw_vignetting[j - 1] + t * (raw_vignetting[j] - raw_vignetting[j - 1]);
       }
     }
     data.lens_correction = lc;
