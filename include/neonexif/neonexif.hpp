@@ -546,8 +546,8 @@ struct ImageData {
 
   Tag<uint16_t> planar_configuration;
   Tag<uint32_t> rows_per_strip;
-  Tag<vla<uint32_t, 32>> strip_offsets;
-  Tag<vla<uint32_t, 32>> strip_byte_counts;
+  Tag<vla<uint32_t, 128>> strip_offsets;
+  Tag<vla<uint32_t, 128>> strip_byte_counts;
 
   // As DNG's BlackLevel and WhiteLevel: in units of the raw samples.
   Tag<std::array<uint16_t, 4>> black_level;  ///< Per position of the 2x2 CFA repeat, row by row.

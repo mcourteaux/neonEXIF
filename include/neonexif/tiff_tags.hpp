@@ -25,11 +25,11 @@ x(0x0103, IFD_01 , SHORT    , uint16_t   , compression                , count_sc
 x(0x0106, IFD_01 , SHORT    , uint16_t   , photometric_interpretation , count_scalar         )    \
 x(0x010f, IFD_01 , ASCII    , CharData   , make                       , count_string         )    \
 x(0x0110, IFD_01 , ASCII    , CharData   , model                      , count_string         )    \
-x(0x0111, IFD_01 , LONG     , uint32_t   , strip_offsets              , count_limvar<32>     )    \
+x(0x0111, IFD_01 , LONG     , uint32_t   , strip_offsets              , count_limvar<128>    )    \
 x(0x0112, IFD_01 , SHORT    , Orientation, orientation                , count_scalar         )    \
 x(0x0115, IFD_01 , SHORT    , uint16_t   , samples_per_pixel          , count_scalar         )    \
 x(0x0116, IFD_01 , LONG     , uint32_t   , rows_per_strip             , count_scalar         )    \
-x(0x0117, IFD_01 , LONG     , uint32_t   , strip_byte_counts          , count_limvar<32>     )    \
+x(0x0117, IFD_01 , LONG     , uint32_t   , strip_byte_counts          , count_limvar<128>    )    \
 x(0x011a, IFD_01 , RATIONAL , rational64u, x_resolution               , count_scalar         )    \
 x(0x011b, IFD_01 , RATIONAL , rational64u, y_resolution               , count_scalar         )    \
 x(0x011c, IFD_01 , SHORT    , uint16_t   , planar_configuration       , count_scalar         )    \
