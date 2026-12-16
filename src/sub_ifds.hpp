@@ -21,6 +21,13 @@ namespace makernote::canon {
 std::optional<ParseError> parse_makernote(Reader &r, ExifData &data);
 }  // namespace makernote::canon
 
+namespace canon {
+/// A CR3 file: its IFD0, EXIF and MakerNote (CMT1 to CMT3 boxes), and the
+/// MakerNote of its timed metadata.
+std::optional<ParseError> read_cr3(Reader &r, ExifData &data);
+}  // namespace canon
+
+
 namespace makernote::nikon {
 std::optional<ParseError> parse_makernote(Reader &r, ExifData &data);
 }  // namespace makernote::nikon
