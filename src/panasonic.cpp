@@ -54,7 +54,8 @@ uint16_t word(Reader &r, const tiff::ifd_entry &entry, int i)
   return v ? v.value() : 0;
 }
 
-/// ExifTool's DistortionInfo checksum: over `num` bytes from `start`, `inc` apart.
+/// The DistortionInfo checksum: over `num` bytes from `start`, `inc` apart.
+/// Provenance: algorithm from ExifTool; written independently.
 uint32_t distortion_checksum(const uint8_t *p, int start, int num, int inc)
 {
   uint32_t sum = 0;
@@ -142,6 +143,8 @@ void solve_tridiagonal(int n, double *sub, double *diag, double *super, double *
 /// pixels. Sampled into `lc` as Rd / Ru over Ru in [0, r_max]: the knots are
 /// spread by the curvature (in pixels) and their values fit to the curve in
 /// the minimax sense, as 16 linear pieces can't pass through it exactly.
+/// Provenance: model from github.com/trou/panasonic-rw2 via darktable, names
+/// from ExifTool; written independently.
 void sample_distortion(RadialLensCorrection &lc, double a, double b, double c, double s, double r_max)
 {
   constexpr int num_samples = 1024;

@@ -326,6 +326,7 @@ float eval_curve(const float *k, const float *v, uint32_t n, float r, float at_z
 /// curves start at 0 (no correction) at radius 0.
 /// Our knots: those of the three curves (the same ones, on every body but the
 /// HS10), moved to the output radius k / (1 + d / 100).
+/// Provenance: format from darktable; written independently.
 void build_lens_correction(ExifData &data, const FujifilmMakernote &mn)
 {
   const auto &dp = mn.geometric_distortion_params;

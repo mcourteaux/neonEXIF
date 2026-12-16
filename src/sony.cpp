@@ -66,8 +66,9 @@ NEXIF_MAKE_TAG_CMP;
 
 namespace {
 
-/// Sony's SR2 cipher (dcraw's sony_decrypt): the words, big-endian, XOR'ed
-/// with a pad that a linear congruential generator seeds from the key.
+/// Sony's SR2 cipher: the words, big-endian, XOR'ed with a pad that a linear
+/// congruential generator seeds from the key.
+/// Provenance: algorithm from dcraw and rawspeed; written independently.
 void decrypt(const char *src, char *dst, uint32_t num_words, uint32_t key)
 {
   uint32_t pad[128];
@@ -353,6 +354,7 @@ void finish(ExifData &data)
   // shown (the default crop); distortion 1 + d / 2^14, the red and blue
   // radius further times 1 + c / 2^21, the brightness
   // 2^(0.5 - 2^(v / 2^13 - 1)).
+  // Provenance: format from darktable; written independently.
   const auto &dp = mn->distortion_corr_params;
   const auto &cp = mn->chromatic_aberration_corr_params;
   const auto &vp = mn->vignetting_corr_params;

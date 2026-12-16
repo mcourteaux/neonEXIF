@@ -393,7 +393,8 @@ bool all_zero(const std::array<rational64s, N> &c)
 std::optional<ParseError> parse_nef_info(Reader &r, ExifData &data, uint32_t offset, uint32_t length)
 {
   // "Nikon\0", a version (4 bytes), then a TIFF header and IFD with offsets
-  // relative to that header. Each entry is a binary block (exiftool's NEFInfo).
+  // relative to that header. Each entry is a binary block.
+  // Provenance: layout from ExifTool's NEFInfo; written independently.
   constexpr uint32_t header_size = 10;
   if (length < header_size + 8 || uint64_t(offset) + length > r.file_length || std::memcmp(r.data + offset, "Nikon\0", 6) != 0) {
     return PARSE_ERROR(CORRUPT_DATA, "NEFInfo header not found", nullptr);
@@ -478,6 +479,7 @@ void finish(ExifData &data)
   // at t * (1 - P(t)); red and blue sit at t * (1 + Q(t)) of green's.
   // An output pixel at radius r so shows the raw at t solving t * (1 - P(t)) = r.
   // The knots are denser towards the corner, where the curve bends most.
+  // Provenance: our own measurement.
   RadialLensCorrection lc;
   lc.ref_width = float(raw->image_width.value);
   lc.ref_height = float(raw->image_height.value);

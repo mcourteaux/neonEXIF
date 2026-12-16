@@ -417,6 +417,7 @@ void finish(ExifData &data)
   // output pixel at r shows the raw at R = r f(r), f(r) = s (1 + k2 (r s)^2 +
   // k4 (r s)^4 + k6 (r s)^6); red and blue are at R (1 + c0 + c2 R^2 + c4 R^4).
   // A polynomial: sampled into knots. "0 0 0 1" is no correction.
+  // Provenance: format from darktable; written independently.
   const auto &dp = mn->distortion_params;
   const auto &cp = mn->chromatic_aberration_params;
   const bool has_distortion = dp && (dp.value[0] != 0 || dp.value[1] != 0 || dp.value[2] != 0) && dp.value[3] > 0;
