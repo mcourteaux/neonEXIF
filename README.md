@@ -23,7 +23,7 @@ Currently the parsing-support status looks like this:
 | .ARW (Sony TIFF)                   | ✅        | 🟧 (SR2, lens corrections) |
 | .ORF (Olympus TIFF)                | ✅        | 🟧 (white balance, lens corrections) |
 | .RW2 (Panasonic TIFF)              | ✅        | 🟧 (raw IFD0: white balance, distortion) |
-| .RAF (Fujifilm TIFF)               | ✅        | ❌           |
+| .RAF (Fujifilm TIFF)               | ✅        | 🟧 (RAF blocks: white balance, lens corrections) |
 | .MRW (Standard, Minolta)           | 🟧        | ❌           |
 | .MRW (Non-standard, Minolta)       | ❌        | ❌           |
 | .MDC (Minolta)                     | ❌        | ❌           |

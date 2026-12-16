@@ -297,6 +297,20 @@ int main(int argc, char **argv)
             const auto &p = panasonic->wb_presets.value.values[i];
             std::printf(" -> WB preset: LightSource %u: R %u G %u B %u\n", p[0], p[1], p[2], p[3]);
           }
+        } else if (auto *fuji = std::get_if<nexif::FujifilmMakernote>(&exif.makernote)) {
+          std::printf(" (Fujifilm)\n");
+          print_tag((*fuji), internal_serial_number);
+          print_tag((*fuji), crop_mode);
+          print_tag((*fuji), raw_image_full_size);
+          print_tag((*fuji), raw_image_crop_origin);
+          print_tag((*fuji), raw_image_crop_size);
+          print_tag((*fuji), wb_grgb_levels);
+          print_tag((*fuji), wb_grgb_levels_auto);
+          print_tag((*fuji), wb_grb_levels);
+          print_tag((*fuji), wb_grb_levels_auto);
+          print_tag((*fuji), geometric_distortion_params);
+          print_tag((*fuji), chromatic_aberration_params);
+          print_tag((*fuji), vignetting_params);
         } else {
           std::printf(" (Unknown)\n");
         }

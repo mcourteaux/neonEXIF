@@ -13,6 +13,9 @@
 
 namespace nexif {
 
+/// The EXIF of a file (or of a TIFF structure inside one): detects its type and parses it.
+std::optional<ParseError> read_exif(Reader &r, ExifData &data, FileType *ft, FileTypeVariant *ftv);
+
 namespace tiff {
 std::optional<ParseError> parse_exif_ifd(Reader &r, ExifData &data, uint32_t exif_offset, uint32_t *next_offset);
 }  // namespace tiff
@@ -61,5 +64,15 @@ ParseResult<bool> parse_rw2_ifd0_entry(Reader &r, ExifData &data, const tiff::if
 /// Once every IFD is read: the white balances and the lens correction.
 void finish(ExifData &data);
 }  // namespace makernote::panasonic
+namespace makernote::fujifilm {
+/// The maker note: "FUJIFILM", then the offset of its IFD; offsets are relative to its start.
+std::optional<ParseError> parse_makernote(Reader &r, ExifData &data);
+}  // namespace makernote::fujifilm
+
+namespace fujifilm {
+/// A RAF file (`r` reads all of it): the EXIF of its embedded JPEG, then its own
+/// blocks (the RAF directory and the FujiIFD), then the vendor-neutral fields from all of it.
+std::optional<ParseError> read_raf(Reader &r, ExifData &data);
+}  // namespace fujifilm
 
 }  // namespace nexif

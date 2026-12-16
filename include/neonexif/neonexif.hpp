@@ -592,7 +592,8 @@ struct ImageData {
 /// The lens corrections a camera computed for its raw image, as curves over
 /// the radius, linear between the knots (the control points: the radii the
 /// camera gives values at). The radius is 0 at the centre of the reference
-/// rectangle (in the raw image's pixels) and 1 at its half diagonal.
+/// rectangle (in the raw image's pixels) and 1 at its half diagonal. All curves
+/// are over the output (corrected) radius, vignetting included.
 struct RadialLensCorrection {
   static constexpr int max_knots = 32;  ///< 16 can't follow the strongest polynomial distortions (Panasonic, Nikon, Olympus) within 0.05 px
   float ref_x{0}, ref_y{0}, ref_width{0}, ref_height{0};
@@ -769,6 +770,27 @@ struct PanasonicMakernote {
   Tag<uint16_t> wb_blue_level_auto;
 };
 
+struct FujifilmMakernote {
+  // From the maker note (in the EXIF of the RAF's embedded JPEG).
+  Tag<CharData> internal_serial_number;  ///< The camera's model ID, a serial number and its date of manufacture.
+  Tag<uint16_t> crop_mode;               ///< 2, 4: a 1.25x crop (sports finder, electronic shutter); 8: digital tele-converter.
+
+  // From the RAF directory, in pixels of the raw image as a raw decoder sees it.
+  Tag<std::array<uint16_t, 2>> raw_image_full_size;  ///< Width, height.
+  Tag<std::array<uint16_t, 2>> raw_image_crop_origin;
+  Tag<std::array<uint16_t, 2>> raw_image_crop_size;  ///< The part of the image to show.
+  Tag<std::array<uint16_t, 4>> wb_grgb_levels;       ///< As shot (the older bodies): G, R, G, B.
+  Tag<std::array<uint16_t, 4>> wb_grgb_levels_auto;
+
+  // From the FujiIFD (the newer bodies), as the camera wrote them.
+  Tag<std::array<uint32_t, 3>> wb_grb_levels;  ///< As shot: G, R, B.
+  Tag<std::array<uint32_t, 3>> wb_grb_levels_auto;
+  /// A scale, then the knots' radii, then the values per knot (red, then blue for the aberration).
+  Tag<vla<float, 43>> geometric_distortion_params;
+  Tag<vla<float, 31>> chromatic_aberration_params;
+  Tag<vla<float, 64>> vignetting_params;
+};
+
 struct ExifData {
   FileType file_type;
   FileTypeVariant file_type_variant;
@@ -812,6 +834,7 @@ struct ExifData {
     , SonyMakernote
     , OlympusMakernote
     , PanasonicMakernote
+    , FujifilmMakernote
   > makernote;
   // clang-format on
 

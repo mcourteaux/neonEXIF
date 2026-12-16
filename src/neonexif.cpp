@@ -250,22 +250,7 @@ std::optional<ParseError> read_exif(
       }
       return PARSE_ERROR(CORRUPT_DATA, "APP1 marker not found", nullptr);
     }
-    case FUJIFILM_RAF: {
-      r.byte_order = std::endian::big;
-      RETURN_IF_OPT_ERROR(r.seek(0x54));
-      int offset = r.read_u32() + 12;
-      int length = r.read_u32();
-      DEBUG_PRINT("Fujifilm IFD0 offset: %x len=%x\n", offset, length);
-
-      Reader tiff_reader{r.warnings};
-      tiff_reader.data = r.data + offset;
-      tiff_reader.file_length = r.file_length - offset;
-      if (auto error = read_exif(tiff_reader, data, nullptr, nullptr)) {
-        return error.value();
-      } else {
-        return std::nullopt;
-      }
-    }
+    case FUJIFILM_RAF: return fujifilm::read_raf(r, data);
     case MRW: {
       r.byte_order = std::endian::big;
       RETURN_IF_OPT_ERROR(r.seek(4));
