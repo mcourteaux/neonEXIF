@@ -496,26 +496,20 @@ struct Box {
   size_t length;
 };
 
-inline uint32_t load_u32_be(const char *p)
-{
-  const uint8_t *b = (const uint8_t *)p;
-  return (uint32_t(b[0]) << 24) | (uint32_t(b[1]) << 16) | (uint32_t(b[2]) << 8) | uint32_t(b[3]);
-}
-
 /// The first box of the given type ("moov": its four characters as the file
-/// has them) among the boxes in [begin, end).
-std::optional<Box> find_box(const char *data, size_t begin, size_t end, const char (&type)[5])
+/// has them) among the boxes in [begin, end) of `r`'s (big-endian) data.
+std::optional<Box> find_box(const Reader &r, size_t begin, size_t end, const char (&type)[5])
 {
   size_t pos = begin;
   while (pos + 8 <= end) {
-    uint64_t size = load_u32_be(data + pos);
-    const bool match = std::memcmp(data + pos + 4, type, 4) == 0;
+    uint64_t size = r.at<uint32_t>(pos);
+    const bool match = std::memcmp(r.data + pos + 4, type, 4) == 0;
     size_t header = 8;
     if (size == 1) {  // 64-bit size follows the type
       if (pos + 16 > end) {
         return std::nullopt;
       }
-      size = (uint64_t(load_u32_be(data + pos + 8)) << 32) | load_u32_be(data + pos + 12);
+      size = r.at<uint64_t>(pos + 8);
       header = 16;
     } else if (size == 0) {  // up to the end of the enclosing box
       size = end - pos;
@@ -534,46 +528,46 @@ std::optional<Box> find_box(const char *data, size_t begin, size_t end, const ch
 /// The first sample of the CR3's timed metadata track (the trak whose sample
 /// description is 'CTMD'): moov > trak > mdia > minf > stbl, with the sample's
 /// size in stsz and its offset in co64 (or stco).
-std::optional<Box> find_ctmd_sample(const char *data, size_t file_length, Box moov)
+std::optional<Box> find_ctmd_sample(const Reader &r, Box moov)
 {
   for (size_t pos = moov.payload; pos < moov.payload + moov.length;) {
-    std::optional<Box> trak = find_box(data, pos, moov.payload + moov.length, "trak");
+    std::optional<Box> trak = find_box(r, pos, moov.payload + moov.length, "trak");
     if (!trak) {
       return std::nullopt;
     }
     pos = trak->payload + trak->length;
-    std::optional<Box> mdia = find_box(data, trak->payload, trak->payload + trak->length, "mdia");
-    std::optional<Box> minf = mdia ? find_box(data, mdia->payload, mdia->payload + mdia->length, "minf") : std::nullopt;
-    std::optional<Box> stbl = minf ? find_box(data, minf->payload, minf->payload + minf->length, "stbl") : std::nullopt;
+    std::optional<Box> mdia = find_box(r, trak->payload, trak->payload + trak->length, "mdia");
+    std::optional<Box> minf = mdia ? find_box(r, mdia->payload, mdia->payload + mdia->length, "minf") : std::nullopt;
+    std::optional<Box> stbl = minf ? find_box(r, minf->payload, minf->payload + minf->length, "stbl") : std::nullopt;
     if (!stbl) {
       continue;
     }
     const size_t sbegin = stbl->payload, send = stbl->payload + stbl->length;
     // stsd, stsz, stco and co64 are full boxes: 4 bytes of version and flags first.
-    std::optional<Box> stsd = find_box(data, sbegin, send, "stsd");
-    if (!stsd || stsd->length < 8 || !find_box(data, stsd->payload + 8, stsd->payload + stsd->length, "CTMD")) {
+    std::optional<Box> stsd = find_box(r, sbegin, send, "stsd");
+    if (!stsd || stsd->length < 8 || !find_box(r, stsd->payload + 8, stsd->payload + stsd->length, "CTMD")) {
       continue;
     }
-    std::optional<Box> stsz = find_box(data, sbegin, send, "stsz");
+    std::optional<Box> stsz = find_box(r, sbegin, send, "stsz");
     if (!stsz || stsz->length < 12) {
       return std::nullopt;
     }
-    uint32_t size = load_u32_be(data + stsz->payload + 4);  // 0: sizes per sample follow the count
+    uint32_t size = r.at<uint32_t>(stsz->payload + 4);  // 0: sizes per sample follow the count
     if (size == 0) {
-      if (stsz->length < 16 || load_u32_be(data + stsz->payload + 8) == 0) {
+      if (stsz->length < 16 || r.at<uint32_t>(stsz->payload + 8) == 0) {
         return std::nullopt;
       }
-      size = load_u32_be(data + stsz->payload + 12);
+      size = r.at<uint32_t>(stsz->payload + 12);
     }
     uint64_t offset;
-    if (std::optional<Box> co64 = find_box(data, sbegin, send, "co64"); co64 && co64->length >= 16) {
-      offset = uint64_t(load_u32_be(data + co64->payload + 8)) << 32 | load_u32_be(data + co64->payload + 12);
-    } else if (std::optional<Box> stco = find_box(data, sbegin, send, "stco"); stco && stco->length >= 12) {
-      offset = load_u32_be(data + stco->payload + 8);
+    if (std::optional<Box> co64 = find_box(r, sbegin, send, "co64"); co64 && co64->length >= 16) {
+      offset = r.at<uint64_t>(co64->payload + 8);
+    } else if (std::optional<Box> stco = find_box(r, sbegin, send, "stco"); stco && stco->length >= 12) {
+      offset = r.at<uint32_t>(stco->payload + 8);
     } else {
       return std::nullopt;
     }
-    if (offset > file_length || size > file_length - offset) {
+    if (offset > r.file_length || size > r.file_length - offset) {
       return std::nullopt;
     }
     return Box{size_t(offset), size};
@@ -588,15 +582,12 @@ std::optional<ParseError> open_embedded_tiff(Reader &tr, uint32_t *root_ifd)
   if (tr.file_length < 8) {
     return PARSE_ERROR(CORRUPT_DATA, "CR3 TIFF box too small", nullptr);
   }
-  if (tr.data[0] == 'I' && tr.data[1] == 'I') {
-    tr.byte_order = std::endian::little;
-  } else if (tr.data[0] == 'M' && tr.data[1] == 'M') {
-    tr.byte_order = std::endian::big;
-  } else {
+  std::optional<std::endian> order = tiff_byte_order(tr.data);
+  if (!order) {
     return PARSE_ERROR(CORRUPT_DATA, "CR3 TIFF box", "II or MM header not found");
   }
-  RETURN_IF_OPT_ERROR(tr.seek(4));
-  *root_ifd = tr.read_u32();
+  tr.byte_order = *order;
+  *root_ifd = tr.at<uint32_t>(4);
   return std::nullopt;
 }
 
@@ -613,13 +604,14 @@ std::optional<ParseError> read_cr3(Reader &r, ExifData &data)
   static const uint8_t canon_uuid[16] = {
     0x85, 0xc0, 0xb6, 0x87, 0x82, 0x0f, 0x11, 0xe0, 0x81, 0x11, 0xf4, 0xce, 0x46, 0x2b, 0x6a, 0x48,
   };
-  std::optional<Box> moov = find_box(r.data, 0, r.file_length, "moov");
+  r.byte_order = std::endian::big;  // As every ISO base media file.
+  std::optional<Box> moov = find_box(r, 0, r.file_length, "moov");
   if (!moov) {
     return PARSE_ERROR(CORRUPT_DATA, "CR3 without moov box", nullptr);
   }
   std::optional<Box> canon;
   for (size_t pos = moov->payload; pos < moov->payload + moov->length;) {
-    std::optional<Box> uuid = find_box(r.data, pos, moov->payload + moov->length, "uuid");
+    std::optional<Box> uuid = find_box(r, pos, moov->payload + moov->length, "uuid");
     if (!uuid) {
       break;
     }
@@ -634,74 +626,51 @@ std::optional<ParseError> read_cr3(Reader &r, ExifData &data)
   }
   const size_t cbegin = canon->payload + 16, cend = canon->payload + canon->length;
 
-  const auto embedded = [&](const char (&name)[5], Reader &tr) -> bool {
-    std::optional<Box> b = find_box(r.data, cbegin, cend, name);
-    if (!b) {
-      return false;
-    }
-    tr.data = r.data + b->payload;
-    tr.file_length = b->length;
-    tr.exif_data = &data;
-    return true;
-  };
-
   // CMT1 first: the make it reads decides how the MakerNote is parsed.
-  {
-    Reader tr{r.warnings};
-    if (!embedded("CMT1", tr)) {
-      return PARSE_ERROR(CORRUPT_DATA, "CR3 without CMT1 box", nullptr);
-    }
+  if (std::optional<Box> b = find_box(r, cbegin, cend, "CMT1")) {
+    Reader tr = r.sub(b->payload, b->length, r.byte_order);
     RETURN_IF_OPT_ERROR(tiff::read_tiff(tr, data));
+  } else {
+    return PARSE_ERROR(CORRUPT_DATA, "CR3 without CMT1 box", nullptr);
   }
-  {
-    Reader tr{r.warnings};
-    if (embedded("CMT2", tr)) {
-      uint32_t ifd;
-      RETURN_IF_OPT_ERROR(open_embedded_tiff(tr, &ifd));
-      if (auto error = tiff::parse_exif_ifd(tr, data, ifd, &ifd)) {
-        r.warnings.emplace_back(error->message, error->what);
-      }
+  if (std::optional<Box> b = find_box(r, cbegin, cend, "CMT2")) {
+    Reader tr = r.sub(b->payload, b->length, r.byte_order);
+    uint32_t ifd;
+    RETURN_IF_OPT_ERROR(open_embedded_tiff(tr, &ifd));
+    if (auto error = tiff::parse_exif_ifd(tr, data, ifd, &ifd)) {
+      r.warnings.emplace_back(error->message, error->what);
     }
   }
-  {
-    Reader tr{r.warnings};
-    if (embedded("CMT3", tr)) {
-      uint32_t ifd;
-      RETURN_IF_OPT_ERROR(open_embedded_tiff(tr, &ifd));
-      RETURN_IF_OPT_ERROR(tr.seek(ifd));
-      if (auto error = parse_makernote(tr, data)) {
-        r.warnings.emplace_back(error->message, error->what);
-      }
+  if (std::optional<Box> b = find_box(r, cbegin, cend, "CMT3")) {
+    Reader tr = r.sub(b->payload, b->length, r.byte_order);
+    uint32_t ifd;
+    RETURN_IF_OPT_ERROR(open_embedded_tiff(tr, &ifd));
+    RETURN_IF_OPT_ERROR(tr.seek(ifd));
+    if (auto error = parse_makernote(tr, data)) {
+      r.warnings.emplace_back(error->message, error->what);
     }
   }
   // The timed metadata: records of {u32 size, u16 type, 6 bytes, payload},
   // little-endian. Types 7 to 9 hold {u32 size, u32 tag, TIFF} records, of
   // which tag 0x927c is a MakerNote: on the R-series bodies, the only one
   // with the ColorData (white balances).
-  if (std::optional<Box> ctmd = find_ctmd_sample(r.data, r.file_length, *moov)) {
-    const char *c = r.data + ctmd->payload;
-    const auto u32_le = [](const char *p) {
-      const uint8_t *b = (const uint8_t *)p;
-      return uint32_t(b[0]) | uint32_t(b[1]) << 8 | uint32_t(b[2]) << 16 | uint32_t(b[3]) << 24;
-    };
+  if (std::optional<Box> ctmd = find_ctmd_sample(r, *moov)) {
+    const Reader c = r.sub(ctmd->payload, ctmd->length, std::endian::little);
     constexpr uint32_t record_header = 12, exif_info_header = 8, tag_makernote = 0x927c;
     for (size_t pos = 0; pos + record_header <= ctmd->length;) {
-      uint32_t size = u32_le(c + pos);
-      uint16_t type = uint16_t(uint8_t(c[pos + 4]) | uint8_t(c[pos + 5]) << 8);
+      uint32_t size = c.at<uint32_t>(pos);
+      uint16_t type = c.at<uint16_t>(pos + 4);
       if (size < record_header || size > ctmd->length - pos) {
         break;
       }
       if (type >= 7 && type <= 9) {
         for (size_t q = pos + record_header; q + exif_info_header <= pos + size;) {
-          uint32_t len = u32_le(c + q);
+          uint32_t len = c.at<uint32_t>(q);
           if (len < exif_info_header || len > pos + size - q) {
             break;
           }
-          if (u32_le(c + q + 4) == tag_makernote) {
-            Reader tr{r.warnings};
-            tr.data = c + q + exif_info_header;
-            tr.file_length = len - exif_info_header;
-            tr.exif_data = &data;
+          if (c.at<uint32_t>(q + 4) == tag_makernote) {
+            Reader tr = c.sub(q + exif_info_header, len - exif_info_header, c.byte_order);
             uint32_t ifd;
             std::optional<ParseError> error = open_embedded_tiff(tr, &ifd);
             if (!error) {

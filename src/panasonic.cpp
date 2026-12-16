@@ -70,39 +70,29 @@ void parse_camera_ifd(Reader &r, PanasonicMakernote &mn, uint32_t offset, uint32
     LOG_WARNING(r, "Panasonic CameraIFD out of bounds", nullptr);
     return;
   }
-  Reader cr(r.warnings);
-  cr.data = r.data + offset;
-  cr.file_length = length;
-  cr.exif_data = r.exif_data;
-  cr.file_type = r.file_type;
-  cr.file_type_variant = r.file_type_variant;
-  if (cr.data[0] == 'I' && cr.data[1] == 'I') {
-    cr.byte_order = std::endian::little;
-  } else if (cr.data[0] == 'M' && cr.data[1] == 'M') {
-    cr.byte_order = std::endian::big;
-  } else {
+  std::optional<std::endian> order = tiff_byte_order(r.data + offset);
+  if (!order) {
     LOG_WARNING(r, "Panasonic CameraIFD without a TIFF header", nullptr);
     return;
   }
-  cr.ptr = 4;
-  const uint32_t ifd = cr.read_u32();
-  if (uint64_t(ifd) + 2 > length) {
+  const Reader cr = r.sub(offset, length, *order);
+  const uint32_t ifd = cr.at<uint32_t>(4);
+  if (!cr.in_bounds(ifd, 2)) {
     LOG_WARNING(r, "Panasonic CameraIFD out of bounds", nullptr);
     return;
   }
-  cr.ptr = int(ifd);
-  const uint16_t num_entries = cr.read_u16();
-  if (uint64_t(ifd) + 2 + uint64_t(num_entries) * tiff::ifd_entry::BINARY_SIZE > length) {
+  const uint16_t num_entries = cr.at<uint16_t>(ifd);
+  if (!cr.in_bounds(uint64_t(ifd) + 2, uint64_t(num_entries) * tiff::ifd_entry::BINARY_SIZE)) {
     LOG_WARNING(r, "Panasonic CameraIFD out of bounds", nullptr);
     return;
   }
   DEBUG_PRINT("Panasonic CameraIFD: %d entries", num_entries);
   // Read by hand: the entries use types of their own (0x101, 0x102).
   for (int i = 0; i < num_entries; ++i) {
-    cr.ptr = int(ifd) + 2 + i * tiff::ifd_entry::BINARY_SIZE;
-    const uint16_t tag = cr.read_u16();
-    const uint16_t type = cr.read_u16();
-    const uint32_t count = cr.read_u32();
+    const uint32_t e = ifd + 2 + i * tiff::ifd_entry::BINARY_SIZE;
+    const uint16_t tag = cr.at<uint16_t>(e);
+    const uint16_t type = cr.at<uint16_t>(e + 2);
+    const uint32_t count = cr.at<uint32_t>(e + 4);
     if (tag != tag_wb_red_level_auto && tag != tag_wb_blue_level_auto) {
       continue;
     }
@@ -111,7 +101,7 @@ void parse_camera_ifd(Reader &r, PanasonicMakernote &mn, uint32_t offset, uint32
       continue;
     }
     Tag<uint16_t> &dst = tag == tag_wb_red_level_auto ? mn.wb_red_level_auto : mn.wb_blue_level_auto;
-    dst = cr.read_u16();
+    dst = cr.at<uint16_t>(e + 8);
     dst.parsed_from = tag;
   }
 }

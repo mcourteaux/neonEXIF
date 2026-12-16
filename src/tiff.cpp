@@ -401,10 +401,7 @@ std::optional<ParseError> parse_makernote(Reader &r, ExifData &data, uint32_t of
   using namespace std::string_view_literals;
   std::string_view magic_nikon = "Nikon\0"sv;
   if (std::memcmp(r.data + offset, magic_nikon.data(), magic_nikon.length()) == 0) {
-    Reader mnr(r.warnings);
-    mnr.data = r.data + offset + 10;
-    mnr.file_length = length - 10;
-    mnr.exif_data = &data;
+    Reader mnr = r.sub(offset + 10, length - 10, r.byte_order);
     return makernote::nikon::parse_makernote(mnr, data);
   }
 
@@ -419,10 +416,7 @@ std::optional<ParseError> parse_makernote(Reader &r, ExifData &data, uint32_t of
 
   std::string_view magic_fujifilm = "FUJIFILM"sv;
   if (length >= 12 && std::memcmp(r.data + offset, magic_fujifilm.data(), magic_fujifilm.length()) == 0) {
-    Reader mnr(r.warnings);
-    mnr.data = r.data + offset;
-    mnr.file_length = length;
-    mnr.exif_data = &data;
+    Reader mnr = r.sub(offset, length, r.byte_order);
     return makernote::fujifilm::parse_makernote(mnr, data);
   }
 
@@ -436,13 +430,11 @@ std::optional<ParseError> parse_makernote(Reader &r, ExifData &data, uint32_t of
 
 std::optional<ParseError> read_tiff(Reader &r, ExifData &data)
 {
-  if (r.data[0] == 'I' && r.data[1] == 'I') {
-    r.byte_order = std::endian::little;
-  } else if (r.data[0] == 'M' && r.data[1] == 'M') {
-    r.byte_order = std::endian::big;
-  } else {
+  std::optional<std::endian> order = tiff_byte_order(r.data);
+  if (!order) {
     return PARSE_ERROR(CORRUPT_DATA, "Not a TIFF file", "II or MM header not found");
   }
+  r.byte_order = *order;
   data.byte_order = r.byte_order;
   RETURN_IF_OPT_ERROR(r.seek(4));
   const uint32_t root_ifd_offset = r.read_u32();

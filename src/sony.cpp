@@ -66,18 +66,6 @@ NEXIF_MAKE_TAG_CMP;
 
 namespace {
 
-inline uint32_t load_u32_be(const char *p)
-{
-  const uint8_t *b = (const uint8_t *)p;
-  return uint32_t(b[0]) << 24 | uint32_t(b[1]) << 16 | uint32_t(b[2]) << 8 | uint32_t(b[3]);
-}
-
-inline void store_u32_be(char *p, uint32_t v)
-{
-  uint8_t *b = (uint8_t *)p;
-  b[0] = uint8_t(v >> 24), b[1] = uint8_t(v >> 16), b[2] = uint8_t(v >> 8), b[3] = uint8_t(v);
-}
-
 /// Sony's SR2 cipher (dcraw's sony_decrypt): the words, big-endian, XOR'ed
 /// with a pad that a linear congruential generator seeds from the key.
 void decrypt(const char *src, char *dst, uint32_t num_words, uint32_t key)
@@ -92,7 +80,7 @@ void decrypt(const char *src, char *dst, uint32_t num_words, uint32_t key)
   }
   for (uint32_t i = 0, p = 127; i < num_words; ++i, ++p) {
     pad[p & 127] = pad[(p + 1) & 127] ^ pad[(p + 65) & 127];
-    store_u32_be(dst + 4 * i, load_u32_be(src + 4 * i) ^ pad[p & 127]);
+    store<uint32_t>(dst + 4 * i, load<uint32_t>(src + 4 * i, std::endian::big) ^ pad[p & 127], std::endian::big);
   }
 }
 
@@ -322,14 +310,7 @@ std::optional<ParseError> parse_sr2_private(Reader &r, ExifData &data, uint32_t 
   decrypt(r.data + off, buffer.get() + off, len / 4, key.value);
   std::memcpy(buffer.get() + off + (len & ~3u), r.data + off + (len & ~3u), len & 3u);
 
-  Reader sr(r.warnings);
-  sr.data = buffer.get();
-  sr.file_length = size_t(off) + len;
-  sr.byte_order = r.byte_order;
-  sr.strict_mode = r.strict_mode;
-  sr.file_type = r.file_type;
-  sr.file_type_variant = r.file_type_variant;
-  sr.exif_data = &data;
+  Reader sr(r, buffer.get(), size_t(off) + len, r.byte_order);
 
   SonyMakernote *mn = std::get_if<SonyMakernote>(&data.makernote);
   if (!mn) {

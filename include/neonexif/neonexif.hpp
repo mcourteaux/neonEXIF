@@ -34,37 +34,6 @@ struct Indenter {
   }
 
 template <typename T>
-inline T byteswap_first_n(T t, int first_n)
-{
-  if constexpr (std::is_same_v<T, float>) {
-    uint32_t v;
-    std::memcpy(&v, &t, 4);
-    v = byteswap_first_n(v, first_n);
-    std::memcpy(&t, &v, 4);
-    return t;
-  } else if constexpr (std::is_same_v<T, double>) {
-    uint64_t v;
-    std::memcpy(&v, &t, 8);
-    v = byteswap_first_n(v, first_n);
-    std::memcpy(&t, &v, 8);
-    return t;
-  } else {
-    static_assert(sizeof(T) <= 8);
-    static_assert((sizeof(T) & (sizeof(T) - 1)) == 0);
-    if (first_n == 1)
-      return t;
-    if (first_n == 2)
-      return __builtin_bswap16(t);
-    if (first_n == 4)
-      return __builtin_bswap32(t);
-    if (first_n == 8)
-      return __builtin_bswap64(t);
-
-    return t;
-  }
-}
-
-template <typename T>
 inline T byteswap(T t)
 {
   if constexpr (std::is_same_v<T, float>) {

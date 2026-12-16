@@ -68,24 +68,6 @@ constexpr uint32_t RAF_DATA_4K_SIZE = 4096;
 constexpr uint32_t RAF_DATA_4K_WB_TABLE = 0x200;
 constexpr uint32_t RAF_DATA_4K_WB_RECORDS = 42;
 
-inline uint32_t load_u32_be(const char *p)
-{
-  const uint8_t *b = (const uint8_t *)p;
-  return uint32_t(b[0]) << 24 | uint32_t(b[1]) << 16 | uint32_t(b[2]) << 8 | uint32_t(b[3]);
-}
-
-inline uint16_t load_u16_be(const char *p)
-{
-  const uint8_t *b = (const uint8_t *)p;
-  return uint16_t(b[0] << 8 | b[1]);
-}
-
-inline int32_t load_s32_le(const char *p)
-{
-  const uint8_t *b = (const uint8_t *)p;
-  return int32_t(uint32_t(b[0]) | uint32_t(b[1]) << 8 | uint32_t(b[2]) << 16 | uint32_t(b[3]) << 24);
-}
-
 FujifilmMakernote &get_makernote(ExifData &data)
 {
   if (FujifilmMakernote *mn = std::get_if<FujifilmMakernote>(&data.makernote)) {
@@ -127,28 +109,28 @@ uint16_t standard_illuminant_kelvin(uint32_t light_source)
 
 std::optional<ParseError> parse_raf_directory(Reader &r, ExifData &data, FujifilmMakernote &mn, uint32_t dir, uint32_t dir_length)
 {
-  ASSERT_OR_PARSE_ERROR(dir_length >= 4 && uint64_t(dir) + dir_length <= r.file_length, CORRUPT_DATA, "RAF directory out of bounds", nullptr);
-  const char *p = r.data + dir;
-  const char *end = p + dir_length;
-  const uint32_t num_entries = load_u32_be(p);
-  p += 4;
+  ASSERT_OR_PARSE_ERROR(dir_length >= 4 && r.in_bounds(dir, dir_length), CORRUPT_DATA, "RAF directory out of bounds", nullptr);
+  // Big-endian, as the whole RAF but for the TIFF structures in it.
+  const Reader d = r.sub(dir, dir_length, std::endian::big);
+  const uint32_t num_entries = d.at<uint32_t>(0);
+  uint32_t p = 4;
   DEBUG_PRINT("RAF directory at %u: %u entries", dir, num_entries);
   Indenter indenter;
 
   WhiteBalancePresets &presets = data.white_balance_presets;
   for (uint32_t i = 0; i < num_entries; ++i) {
-    ASSERT_OR_PARSE_ERROR(end - p >= 4, CORRUPT_DATA, "RAF directory entry out of bounds", nullptr);
-    const uint16_t tag = load_u16_be(p);
-    const uint16_t length = load_u16_be(p + 2);
-    const char *v = p + 4;
+    ASSERT_OR_PARSE_ERROR(d.in_bounds(p, 4), CORRUPT_DATA, "RAF directory entry out of bounds", nullptr);
+    const uint16_t tag = d.at<uint16_t>(p);
+    const uint16_t length = d.at<uint16_t>(p + 2);
+    const uint32_t v = p + 4;
     p = v + length;
-    ASSERT_OR_PARSE_ERROR(p <= end, CORRUPT_DATA, "RAF directory value out of bounds", nullptr);
+    ASSERT_OR_PARSE_ERROR(d.in_bounds(v, length), CORRUPT_DATA, "RAF directory value out of bounds", nullptr);
     DEBUG_PRINT("RAF tag 0x%04x, %u bytes", tag, length);
 
     const auto read_pair = [&](Tag<std::array<uint16_t, 2>> &dst) {
       // Written height (or top) first: stored as x, y.
       if (length >= 4) {
-        dst = std::array<uint16_t, 2>{load_u16_be(v + 2), load_u16_be(v)};
+        dst = std::array<uint16_t, 2>{d.at<uint16_t>(v + 2), d.at<uint16_t>(v)};
         dst.parsed_from = tag;
       }
     };
@@ -175,7 +157,7 @@ std::optional<ParseError> parse_raf_directory(Reader &r, ExifData &data, Fujifil
     }
     // clang-format on
     if ((levels || preset) && length >= 8) {
-      const uint16_t g0 = load_u16_be(v), r0 = load_u16_be(v + 2), g1 = load_u16_be(v + 4), b0 = load_u16_be(v + 6);
+      const uint16_t g0 = d.at<uint16_t>(v), r0 = d.at<uint16_t>(v + 2), g1 = d.at<uint16_t>(v + 4), b0 = d.at<uint16_t>(v + 6);
       if (levels) {
         *levels = std::array<uint16_t, 4>{g0, r0, g1, b0};
         levels->parsed_from = tag;
@@ -186,10 +168,11 @@ std::optional<ParseError> parse_raf_directory(Reader &r, ExifData &data, Fujifil
     }
 
     if (tag == RAF_DATA && length == RAF_DATA_4K_SIZE) {
+      const Reader rd = d.sub(v, length, std::endian::little);
       for (uint32_t k = 0; k < RAF_DATA_4K_WB_RECORDS; ++k) {
-        const char *rec = v + RAF_DATA_4K_WB_TABLE + k * 24;
-        const int32_t code = load_s32_le(rec), kelvin = load_s32_le(rec + 4);
-        const int32_t red = load_s32_le(rec + 8) * 2, green = load_s32_le(rec + 12), blue = load_s32_le(rec + 20) * 2;
+        const uint32_t rec = RAF_DATA_4K_WB_TABLE + k * 24;
+        const int32_t code = rd.at<int32_t>(rec), kelvin = rd.at<int32_t>(rec + 4);
+        const int32_t red = rd.at<int32_t>(rec + 8) * 2, green = rd.at<int32_t>(rec + 12), blue = rd.at<int32_t>(rec + 20) * 2;
         if (kelvin != 0 || red <= 0 || green <= 0 || blue <= 0) {
           continue;  // The colour temperature table (31 entries) doesn't fit the presets' eight.
         }
@@ -243,20 +226,17 @@ std::optional<ParseError> parse_fuji_ifd(Reader &r, ExifData &data, FujifilmMake
   Indenter indenter;
 
   for (int i = 0; i < num_entries; ++i) {
-    if (r.read_u16() == tag_fuji_ifd::TagId) {
+    const uint32_t at = offset + 2 + i * tiff::ifd_entry::BINARY_SIZE;
+    if (r.at<uint16_t>(at) == tag_fuji_ifd::TagId) {
       // Of type IFD (13, which read_ifd_entry doesn't know): the offset of the sub-IFD with the tags below.
-      RETURN_IF_OPT_ERROR(r.skip(6));
-      const uint32_t sub_ifd = r.read_u32();
-      const int mark = r.ptr;
       if (depth == 0) {
-        if (auto error = parse_fuji_ifd(r, data, mn, sub_ifd, depth + 1)) {
+        if (auto error = parse_fuji_ifd(r, data, mn, r.at<uint32_t>(at + 8), depth + 1)) {
           LOG_WARNING(r, error->message, error->what);
         }
       }
-      r.ptr = mark;
       continue;
     }
-    r.ptr -= 2;
+    r.ptr = int(at);
     tiff::ifd_entry entry = tiff::read_ifd_entry(r);
     debug_print_ifd_entry(r, entry, to_str(entry.tag, IFD_FUJIFILM_RAF));
     const bool width = entry.tag == tag_raw_image_full_width::TagId, height = entry.tag == tag_raw_image_full_height::TagId;
@@ -492,37 +472,31 @@ std::optional<ParseError> read_raf(Reader &r, ExifData &data)
   ASSERT_OR_PARSE_ERROR(r.file_length >= RAF_HEADER_FUJI_IFD + 8, CORRUPT_DATA, "RAF header too short", nullptr);
   r.byte_order = std::endian::big;
 
-  const uint32_t jpeg = load_u32_be(r.data + RAF_HEADER_JPEG);
+  const uint32_t jpeg = r.at<uint32_t>(RAF_HEADER_JPEG);
   ASSERT_OR_PARSE_ERROR(uint64_t(jpeg) + JPEG_TO_TIFF + 8 <= r.file_length, CORRUPT_DATA, "RAF JPEG out of bounds", nullptr);
   DEBUG_PRINT("Fujifilm JPEG at %x", jpeg);
   {
-    Reader tiff_reader{r.warnings};
-    tiff_reader.data = r.data + jpeg + JPEG_TO_TIFF;
-    tiff_reader.file_length = r.file_length - jpeg - JPEG_TO_TIFF;
+    Reader tiff_reader = r.sub(jpeg + JPEG_TO_TIFF, r.file_length - jpeg - JPEG_TO_TIFF, r.byte_order);
     RETURN_IF_OPT_ERROR(read_exif(tiff_reader, data, nullptr, nullptr));
   }
 
   FujifilmMakernote &mn = get_makernote(data);
 
-  const uint32_t dir = load_u32_be(r.data + RAF_HEADER_DIRECTORY), dir_length = load_u32_be(r.data + RAF_HEADER_DIRECTORY + 4);
+  const uint32_t dir = r.at<uint32_t>(RAF_HEADER_DIRECTORY), dir_length = r.at<uint32_t>(RAF_HEADER_DIRECTORY + 4);
   if (dir) {
     if (auto error = parse_raf_directory(r, data, mn, dir, dir_length)) {
       LOG_WARNING(r, error->message, error->what);
     }
   }
 
-  const uint32_t ifd = load_u32_be(r.data + RAF_HEADER_FUJI_IFD);
-  if (ifd && uint64_t(ifd) + 8 <= r.file_length) {
-    Reader fr(r.warnings);
-    fr.data = r.data + ifd;
-    fr.file_length = r.file_length - ifd;
-    fr.exif_data = &data;
+  const uint32_t ifd = r.at<uint32_t>(RAF_HEADER_FUJI_IFD);
+  if (ifd && r.in_bounds(ifd, 8)) {
     // A TIFF structure on the newer bodies (offsets relative to its start); the raw data on the older ones.
-    const bool little = std::memcmp(fr.data, "II*\0", 4) == 0, big = std::memcmp(fr.data, "MM\0*", 4) == 0;
+    const char *p = r.data + ifd;
+    const bool little = std::memcmp(p, "II*\0", 4) == 0, big = std::memcmp(p, "MM\0*", 4) == 0;
     if (little || big) {
-      fr.byte_order = little ? std::endian::little : std::endian::big;
-      RETURN_IF_OPT_ERROR(fr.seek(4));
-      if (auto error = parse_fuji_ifd(fr, data, mn, fr.read_u32(), 0)) {
+      Reader fr = r.sub(ifd, r.file_length - ifd, little ? std::endian::little : std::endian::big);
+      if (auto error = parse_fuji_ifd(fr, data, mn, fr.at<uint32_t>(4), 0)) {
         LOG_WARNING(r, error->message, error->what);
       }
     }

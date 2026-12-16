@@ -310,34 +310,23 @@ std::optional<ParseError> parse_makernote(Reader &r, ExifData &data, uint32_t of
   ASSERT_OR_PARSE_ERROR(uint64_t(offset) + 16 <= r.file_length && length >= 16, CORRUPT_DATA, "Olympus MakerNote too short", nullptr);
   const char *p = r.data + offset;
 
-  Reader mr(r.warnings);
-  mr.strict_mode = r.strict_mode;
-  mr.file_type = r.file_type;
-  mr.file_type_variant = r.file_type_variant;
-  mr.exif_data = &data;
-  uint32_t ifd_offset;
-  const char *byte_order;
+  // The newer headers have offsets relative to themselves and a byte order of
+  // their own; the older one has the file's.
+  uint32_t start, ifd_offset;
+  std::optional<std::endian> order;
   if (std::memcmp(p, "OLYMPUS\0"sv.data(), 8) == 0) {
-    mr.data = p, mr.file_length = r.file_length - offset;
-    byte_order = p + 8, ifd_offset = 12;
+    start = offset, ifd_offset = 12, order = tiff_byte_order(p + 8);
   } else if (std::memcmp(p, "OM SYSTEM\0"sv.data(), 10) == 0) {
-    mr.data = p, mr.file_length = r.file_length - offset;
-    byte_order = p + 12, ifd_offset = 16;
+    start = offset, ifd_offset = 16, order = tiff_byte_order(p + 12);
   } else if (std::memcmp(p, "OLYMP\0"sv.data(), 6) == 0) {
-    mr.data = r.data, mr.file_length = r.file_length;
-    byte_order = nullptr, ifd_offset = offset + 8;
+    start = 0, ifd_offset = offset + 8, order = r.byte_order;
   } else {
     return PARSE_ERROR(UNKNOWN_FILE_TYPE, "Unknown Olympus MakerNote header", nullptr);
   }
-  if (!byte_order) {
-    mr.byte_order = r.byte_order;
-  } else if (byte_order[0] == 'I' && byte_order[1] == 'I') {
-    mr.byte_order = std::endian::little;
-  } else if (byte_order[0] == 'M' && byte_order[1] == 'M') {
-    mr.byte_order = std::endian::big;
-  } else {
+  if (!order) {
     return PARSE_ERROR(CORRUPT_DATA, "Olympus MakerNote without byte order", nullptr);
   }
+  Reader mr = r.sub(start, r.file_length - start, *order);
 
   OlympusMakernote &mn = data.makernote.emplace<OlympusMakernote>();
   uint32_t image_processing = 0, raw_info = 0;

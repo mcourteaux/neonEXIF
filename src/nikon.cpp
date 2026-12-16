@@ -47,13 +47,11 @@ NEXIF_MAKE_TAG_CMP;
 
 std::optional<ParseError> parse_makernote(Reader &r, ExifData &data)
 {
-  if (r.data[0] == 'I' && r.data[1] == 'I') {
-    r.byte_order = std::endian::little;
-  } else if (r.data[0] == 'M' && r.data[1] == 'M') {
-    r.byte_order = std::endian::big;
-  } else {
+  std::optional<std::endian> order = tiff_byte_order(r.data);
+  if (!order) {
     return PARSE_ERROR(CORRUPT_DATA, "Nikon header is not a TIFF file", "II or MM header not found");
   }
+  r.byte_order = *order;
 
   RETURN_IF_OPT_ERROR(r.seek(4));
   const uint32_t root_ifd_offset = r.read_u32();
@@ -120,10 +118,7 @@ std::optional<ParseError> parse_makernote(Reader &r, ExifData &data)
 
   // Parse the lensdata buffer
   if (lensdata_len > 4) {
-    Reader lens_r(r.warnings);
-    lens_r.byte_order = r.byte_order;
-    lens_r.data = (char *)lensdata_buffer;
-    lens_r.file_length = lensdata_len;
+    Reader lens_r(r, (const char *)lensdata_buffer, lensdata_len, r.byte_order);
     char version_bytes[4];
     lens_r.read_4bytes((uint8_t *)version_bytes);
     int version = 0;
@@ -255,10 +250,7 @@ std::optional<ParseError> parse_makernote(Reader &r, ExifData &data)
           }
         }
       } else if (mount == NikonMakernote::Z_Mount) {
-        Reader br(r.warnings);
-        br.data = (char *)lensdata_buffer;
-        br.file_length = lensdata_len;
-        br.byte_order = r.byte_order;
+        Reader br(r, (const char *)lensdata_buffer, lensdata_len, r.byte_order);
         RETURN_IF_OPT_ERROR(br.seek(id_offset));
         mn.z_mount_lens_identifier = br.read_u16();
         mn.z_mount_lens_identifier.parsed_from = tag_lens_data::TagId;
@@ -356,34 +348,16 @@ namespace {
 
 constexpr uint16_t nef_info_tag = 0xc7d5;
 
-// Reads at a position the caller has checked to be in bounds.
-template <typename T>
-T read_at(Reader &r, uint32_t at)
-{
-  r.ptr = int(at);
-  return r.read<T>();
-}
-
-// A block of NEFInfo: bounds-checked reads at offsets within it.
-struct NefInfoBlock {
-  Reader *r;
-  uint32_t offset, length;
-
-  bool has(uint32_t at, uint32_t size) const { return at + size <= length; }
-  int32_t s32(uint32_t at) const { return read_at<int32_t>(*r, offset + at); }
-  rational64s rat(uint32_t at) const { return {read_at<int32_t>(*r, offset + at), int32_t(read_at<uint32_t>(*r, offset + at + 4))}; }
-  bool version_ok() const { return has(0, 4) && std::memcmp(r->data + offset, "0100", 4) == 0; }
-};
-
-// `N` rationals from `at`, after the degree (N - 1) the camera writes just before them.
+// `N` rationals from `at` in a block of NEFInfo, after the degree (N - 1) the
+// camera writes just before them.
 template <size_t N>
-bool read_polynomial(const NefInfoBlock &b, uint32_t at, Tag<std::array<rational64s, N>> &tag)
+bool read_polynomial(const Reader &b, uint32_t at, Tag<std::array<rational64s, N>> &tag)
 {
-  if (!b.has(at - 4, 4 + 8 * N) || b.s32(at - 4) != int32_t(N - 1)) {
+  if (!b.in_bounds(at - 4, 4 + 8 * N) || b.at<int32_t>(at - 4) != int32_t(N - 1)) {
     return false;
   }
   for (size_t i = 0; i < N; ++i) {
-    tag.value[i] = b.rat(at + 8 * uint32_t(i));
+    tag.value[i] = b.at<rational64s>(at + 8 * uint32_t(i));
     if (tag.value[i].denom == 0) {
       return false;
     }
@@ -424,22 +398,16 @@ std::optional<ParseError> parse_nef_info(Reader &r, ExifData &data, uint32_t off
   if (length < header_size + 8 || uint64_t(offset) + length > r.file_length || std::memcmp(r.data + offset, "Nikon\0", 6) != 0) {
     return PARSE_ERROR(CORRUPT_DATA, "NEFInfo header not found", nullptr);
   }
-  Reader nr(r.warnings);
-  nr.data = r.data + offset + header_size;
-  nr.file_length = length - header_size;
-  nr.exif_data = &data;
-  if (nr.data[0] == 'I' && nr.data[1] == 'I') {
-    nr.byte_order = std::endian::little;
-  } else if (nr.data[0] == 'M' && nr.data[1] == 'M') {
-    nr.byte_order = std::endian::big;
-  } else {
+  std::optional<std::endian> order = tiff_byte_order(r.data + offset + header_size);
+  if (!order) {
     return PARSE_ERROR(CORRUPT_DATA, "NEFInfo is not a TIFF", "II or MM header not found");
   }
-  const uint32_t ifd_offset = read_at<uint32_t>(nr, 4);
+  const Reader nr = r.sub(offset + header_size, length - header_size, *order);
+  const uint32_t ifd_offset = nr.at<uint32_t>(4);
   if (ifd_offset + 2 > nr.file_length) {
     return PARSE_ERROR(CORRUPT_DATA, "NEFInfo IFD out of bounds", nullptr);
   }
-  const uint16_t num_entries = read_at<uint16_t>(nr, ifd_offset);
+  const uint16_t num_entries = nr.at<uint16_t>(ifd_offset);
   if (ifd_offset + 2 + uint32_t(num_entries) * tiff::ifd_entry::BINARY_SIZE > nr.file_length) {
     return PARSE_ERROR(CORRUPT_DATA, "NEFInfo IFD out of bounds", nullptr);
   }
@@ -450,22 +418,23 @@ std::optional<ParseError> parse_nef_info(Reader &r, ExifData &data, uint32_t off
   constexpr uint16_t distortion_info = 0x05, vignette_info = 0x06, chromatic_aberration_info = 0x07;
   for (uint32_t i = 0; i < num_entries; ++i) {
     const uint32_t e = ifd_offset + 2 + i * tiff::ifd_entry::BINARY_SIZE;
-    const uint16_t tag = read_at<uint16_t>(nr, e);
-    const uint32_t count = read_at<uint32_t>(nr, e + 4);
-    const uint32_t at = read_at<uint32_t>(nr, e + 8);
-    if (count <= 4 || uint64_t(at) + count > nr.file_length) {
+    const uint16_t tag = nr.at<uint16_t>(e);
+    const uint32_t count = nr.at<uint32_t>(e + 4);
+    const uint32_t at = nr.at<uint32_t>(e + 8);
+    if (count <= 4 || !nr.in_bounds(at, count)) {
       continue;
     }
-    const NefInfoBlock b{&nr, at, count};
-    if (!b.version_ok()) {
+    // Each block: a version ("0100") first.
+    const Reader b = nr.sub(at, count, nr.byte_order);
+    if (std::memcmp(b.data, "0100", 4) != 0) {
       continue;
     }
     if (tag == distortion_info) {
       // 4: the setting; 0x10: the degree (4); then r^4..r^0; 0x40: the JPEG's enlargement.
-      mn.distortion_correction = uint8_t(nr.data[at + 4]);
+      mn.distortion_correction = b.at<uint8_t>(4);
       mn.distortion_correction.parsed_from = nef_info_tag;
-      if (read_polynomial(b, 0x14, mn.distortion_coefficients) && b.has(0x40, 8)) {
-        mn.distortion_crop_scale = b.rat(0x40);
+      if (read_polynomial(b, 0x14, mn.distortion_coefficients) && b.in_bounds(0x40, 8)) {
+        mn.distortion_crop_scale = b.at<rational64s>(0x40);
         mn.distortion_crop_scale.parsed_from = nef_info_tag;
       }
     } else if (tag == vignette_info) {

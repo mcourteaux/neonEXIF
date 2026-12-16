@@ -112,14 +112,9 @@ bool guess_file_type(Reader &reader)
     reader.file_type_variant = STANDARD;
     reader.byte_order = std::endian::big;
     return true;
-  } else if ((data[0] == 'I' && data[1] == 'I') || (data[0] == 'M' && data[1] == 'M')) {
-    if (data[0] == 'I') {
-      reader.byte_order = std::endian::little;
-      DEBUG_PRINT("Byte order Intel");
-    } else {
-      reader.byte_order = std::endian::big;
-      DEBUG_PRINT("Byte order Minolta");
-    }
+  } else if (std::optional<std::endian> order = tiff_byte_order(data)) {
+    reader.byte_order = *order;
+    DEBUG_PRINT("Byte order %s", *order == std::endian::little ? "Intel" : "Minolta");
     if (reader.skip(2)) {
       return false;
     }
@@ -182,9 +177,7 @@ std::optional<ParseError> find_and_parse_tiff_style_exif_segment(Reader &r, Exif
   }
 
   DEBUG_PRINT("Found Exif00 marker at offset %zu", offset);
-  Reader tiff_reader{r.warnings};
-  tiff_reader.data = r.data + offset + 6;
-  tiff_reader.file_length = r.file_length - offset - 6;
+  Reader tiff_reader = r.sub(offset + 6, r.file_length - offset - 6, r.byte_order);
   if (auto error = read_exif(tiff_reader, data, nullptr, nullptr)) {
     return error.value();
   } else {
@@ -236,9 +229,7 @@ std::optional<ParseError> read_exif(
         } else {
           uint16_t length = r.read_u16();
           if (marker == 0xFFE1 /* APP1 */) {
-            Reader tiff_reader{r.warnings};
-            tiff_reader.data = r.data + 12;
-            tiff_reader.file_length = length - sizeof(uint16_t);
+            Reader tiff_reader = r.sub(12, length - sizeof(uint16_t), r.byte_order);
             if (auto error = read_exif(tiff_reader, data, nullptr, nullptr)) {
               return error.value();
             } else {
@@ -268,9 +259,7 @@ std::optional<ParseError> read_exif(
           case 0x545457:
             DEBUG_PRINT("MRW::TTW");
 
-            Reader tiff_reader{r.warnings};
-            tiff_reader.data = r.data + r.ptr;
-            tiff_reader.file_length = len;
+            Reader tiff_reader = r.sub(r.ptr, len, r.byte_order);
             if (auto error = read_exif(tiff_reader, data, nullptr, nullptr)) {
               return error.value();
             } else {
