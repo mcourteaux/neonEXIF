@@ -85,7 +85,7 @@ std::ostream &operator<<(std::ostream &o, const nexif::vla<T, C> &array)
     }
     o << array.values[i];
   }
-  o << "  (" << (int)array.num << "elems/" << (int)C << "cap)";
+  o << "  \033[2m(" << (int)array.num << "elems/" << (int)C << "cap)\033[0m";
   return o;
 }
 
@@ -212,7 +212,7 @@ int main(int argc, char **argv)
         std::printf("Lens correction: %u knots, radius 1 = half diagonal of %g x %g at %g, %g\n", lc.num_knots, lc.ref_width,
                     lc.ref_height, lc.ref_x, lc.ref_y);
         for (uint32_t i = 0; i < lc.num_knots; ++i) {
-          std::printf(" -> r %.3f: distortion %.5f  CA red %.6f blue %.6f  vignetting %.4f\n", lc.radius[i], lc.distortion[i],
+          std::printf("  r=%.3f: distortion %.5f  CA red %.6f blue %.6f  vignetting %.4f\n", lc.radius[i], lc.distortion[i],
                       lc.has_chromatic_aberration ? lc.ca_red[i] : 1.0f, lc.has_chromatic_aberration ? lc.ca_blue[i] : 1.0f,
                       lc.has_vignetting ? lc.vignetting[i] : 1.0f);
         }
