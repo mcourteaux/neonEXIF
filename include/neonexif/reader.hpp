@@ -42,10 +42,60 @@ namespace {
     }                                                                   \
   }
 
+/// The value at `p`, at any alignment, stored in byte order `order`.
+template <typename T>
+inline T load(const char *p, std::endian order)
+{
+  if constexpr (std::is_same_v<T, rational64u> || std::is_same_v<T, rational64s>) {
+    using N = decltype(T::num);
+    return T{load<N>(p, order), load<N>(p + sizeof(N), order)};
+  } else {
+    T t;
+    std::memcpy(&t, p, sizeof(T));  // Unaligned: compiles to a plain load.
+    return order == std::endian::native ? t : nexif::byteswap(t);
+  }
+}
+
+/// Stores `t` at `p`, at any alignment, in byte order `order`.
+template <typename T>
+inline void store(char *p, T t, std::endian order)
+{
+  if (order != std::endian::native) {
+    t = nexif::byteswap(t);
+  }
+  std::memcpy(p, &t, sizeof(T));
+}
+
+/// The byte order of the TIFF structure starting at `p` ("II" or "MM"); none when there is none.
+inline std::optional<std::endian> tiff_byte_order(const char *p)
+{
+  if (p[0] == 'I' && p[1] == 'I') {
+    return std::endian::little;
+  } else if (p[0] == 'M' && p[1] == 'M') {
+    return std::endian::big;
+  }
+  return std::nullopt;
+}
+
 struct Reader {
   std::list<ParseWarning> &warnings;
   Reader(std::list<ParseWarning> &warnings) :
     warnings(warnings) {}
+
+  /// A reader over `length` bytes at `data` (a block embedded in, or decrypted
+  /// from, what `parent` reads) in byte order `order`, with `parent`'s warnings
+  /// and settings.
+  Reader(const Reader &parent, const char *data, size_t length, std::endian order) :
+    warnings(parent.warnings),
+    data(data),
+    file_length(length),
+    byte_order(order),
+    strict_mode(parent.strict_mode),
+    file_type(parent.file_type),
+    file_type_variant(parent.file_type_variant),
+    exif_data(parent.exif_data)
+  {
+  }
 
   const char *data{nullptr};
   size_t file_length{0};
@@ -85,19 +135,33 @@ struct Reader {
     return std::string_view{data + offset, size};
   }
 
+  /// The block [offset, offset + length) of the data, in byte order `order`:
+  /// check its range with in_bounds() first.
+  Reader sub(size_t offset, size_t length, std::endian order) const
+  {
+    return Reader(*this, data + offset, length, order);
+  }
+
+  /// Whether [offset, offset + size) lies within the data.
+  bool in_bounds(uint64_t offset, uint64_t size) const
+  {
+    return offset + size <= file_length;
+  }
+
+  /// The value at `offset`, in the reader's byte order. Unchecked: check the
+  /// range with in_bounds() first (once for a whole structure).
+  template <typename T>
+  inline T at(uint64_t offset) const
+  {
+    return load<T>(data + offset, byte_order);
+  }
+
   template <typename T>
   inline T read()
   {
-    T t;
-    // memcpy to avoid UB with unaligned addresses.
-    // optimizes to a simple `mov` on x86 anyway.
-    std::memcpy(&t, &data[ptr], sizeof(T));
+    T t = load<T>(data + ptr, byte_order);
     ptr += sizeof(T);
-    if (byte_order != std::endian::native) {
-      return nexif::byteswap(t);
-    } else {
-      return t;
-    }
+    return t;
   }
 
   inline void read_4bytes(uint8_t *dst)
@@ -117,7 +181,7 @@ struct Reader {
   inline int64_t  read_s64() { return read<int64_t>();  }
   // clang-format on
 
-  ExifData *exif_data;
+  ExifData *exif_data{nullptr};
 
   struct SubIFDRef {
     uint32_t offset;
@@ -127,6 +191,7 @@ struct Reader {
       GPS,
       INTEROP,
       MAKERNOTE,
+      SONY_SR2,
       OTHER
     } type;
     bool parsed{false};

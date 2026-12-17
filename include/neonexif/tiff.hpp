@@ -31,6 +31,7 @@ enum class DType : uint16_t {
   SRATIONAL = 10,  // two SLONGs (num/denom).
   FLOAT = 11,      // 32-bit IEEE float
   DOUBLE = 12,     // 64-bit IEEE float
+  IFD = 13,        // a LONG: the offset of a sub-IFD (TIFF-EP; Olympus MakerNotes)
 };
 
 inline const char *to_str(DType d)
@@ -48,6 +49,7 @@ inline const char *to_str(DType d)
     case DType::SRATIONAL: return "SRATIONAL";
     case DType::FLOAT: return "FLOAT";
     case DType::DOUBLE: return "DOUBLE";
+    case DType::IFD: return "IFD";
   }
   return "Unknown";
 }
@@ -62,6 +64,7 @@ inline int32_t size_of_dtype(DType dt)
     case DType::SSHORT:
     case DType::SHORT: return 2;
     case DType::FLOAT:
+    case DType::IFD:
     case DType::LONG:
     case DType::SLONG: return 4;
     case DType::DOUBLE:
@@ -151,12 +154,7 @@ struct ifd_entry {
 
   uint32_t offset(Reader &r) const
   {
-    uint32_t o;
-    std::memcpy(&o, data, 4);
-    if (r.byte_order != std::endian::native) {
-      o = nexif::byteswap(o);
-    }
-    return o;
+    return load<uint32_t>((const char *)data, r.byte_order);
   }
 
   int32_t size() const
@@ -194,62 +192,52 @@ struct base_type<T, true> {
 };
 }  // namespace
 
+/// Where `size` bytes at `offset` into the entry's value are: inline in the
+/// entry when the value fits in four bytes, else in the data (null when out of it).
+inline const char *entry_value_bytes(const ifd_entry &entry, uint32_t offset, uint32_t size, Reader &r)
+{
+  if (entry.size() <= 4) {
+    return offset + size <= 4 ? (const char *)entry.data + offset : nullptr;
+  }
+  const uint64_t at = uint64_t(entry.offset(r)) + offset;
+  return r.in_bounds(at, size) ? r.data + at : nullptr;
+}
+
+/// A T at byte `offset` into the entry's value, whatever the entry's type.
 template <typename T>
 ParseResult<T> fetch_entry_value_raw_offset(const ifd_entry &entry, int offset, Reader &r)
 {
   ASSERT_OR_PARSE_ERROR(offset < entry.size(), CORRUPT_DATA, "entry offset out of bounds", nullptr);
-  T t{0};
-  if (entry.size() <= 4) {
-    // Data is inline
-    std::memcpy(&t, ((char *)&entry.data) + offset, sizeof(T));
-  } else {
-    // Data is elsewhere
-    uint32_t r_offset = entry.offset(r) + offset;
-    if (r_offset + sizeof(T) <= r.file_length) {
-      std::memcpy(&t, r.data + r_offset, sizeof(T));
-    } else {
-      return PARSE_ERROR(CORRUPT_DATA, "data offset out of bounds", nullptr);
-    }
-  }
-  if (r.byte_order != std::endian::native) {
-    if constexpr (std::is_same_v<T, rational64u> || std::is_same_v<T, rational64s>) {
-      t.num = nexif::byteswap(t.num);
-      t.denom = nexif::byteswap(t.denom);
-    } else {
-      t = nexif::byteswap(t);
-    }
-  }
-  return t;
+  const char *p = entry_value_bytes(entry, offset, sizeof(T), r);
+  ASSERT_OR_PARSE_ERROR(p, CORRUPT_DATA, "data offset out of bounds", nullptr);
+  return load<T>(p, r.byte_order);
 }
 
+/// Value `idx` of the entry, as a T: a narrower type of the entry (a SHORT for
+/// a uint32_t) is widened, without sign extension.
 template <typename T>
 ParseResult<T> fetch_entry_value(const ifd_entry &entry, int idx, Reader &r)
 {
   ASSERT_OR_PARSE_ERROR(idx < entry.count, CORRUPT_DATA, "entry index out of bounds", nullptr);
-  int32_t elem_size = size_of_dtype(entry.type);
+  const int32_t elem_size = size_of_dtype(entry.type);
   assert(sizeof(T) >= elem_size);
-  T t{0};
-  if (entry.size() <= 4) {
-    // Data is inline
-    std::memcpy(&t, ((char *)&entry.data) + idx * elem_size, elem_size);
+  if (elem_size == 0) {
+    return T{};  // An unknown type.
+  }
+  const char *p = entry_value_bytes(entry, elem_size * idx, elem_size, r);
+  ASSERT_OR_PARSE_ERROR(p, CORRUPT_DATA, "data offset out of bounds", nullptr);
+  if constexpr (std::is_same_v<T, rational64u> || std::is_same_v<T, rational64s>) {
+    return load<T>(p, r.byte_order);
+  } else if constexpr (std::is_floating_point_v<T>) {
+    return elem_size == 4 ? T(load<float>(p, r.byte_order)) : T(load<double>(p, r.byte_order));
   } else {
-    // Data is elsewhere
-    uint32_t offset = entry.offset(r) + elem_size * idx;
-    if (offset + elem_size <= r.file_length) {
-      std::memcpy(&t, r.data + offset, elem_size);
-    } else {
-      return PARSE_ERROR(CORRUPT_DATA, "data offset out of bounds", nullptr);
+    switch (elem_size) {
+      case 1: return T(load<uint8_t>(p, r.byte_order));
+      case 2: return T(load<uint16_t>(p, r.byte_order));
+      case 4: return T(load<uint32_t>(p, r.byte_order));
+      default: return T(load<uint64_t>(p, r.byte_order));
     }
   }
-  if (r.byte_order != std::endian::native) {
-    if constexpr (std::is_same_v<T, rational64u> || std::is_same_v<T, rational64s>) {
-      t.num = nexif::byteswap(t.num);
-      t.denom = nexif::byteswap(t.denom);
-    } else {
-      t = nexif::byteswap_first_n(t, elem_size);
-    }
-  }
-  return t;
 }
 
 template <typename TagInfo>

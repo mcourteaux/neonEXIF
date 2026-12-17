@@ -6,6 +6,7 @@
 #include "nikon_lens_id.cpp"
 
 #include <charconv>
+#include <cmath>
 
 // clang-format off
 
@@ -46,19 +47,19 @@ NEXIF_MAKE_TAG_CMP;
 
 std::optional<ParseError> parse_makernote(Reader &r, ExifData &data)
 {
-  if (r.data[0] == 'I' && r.data[1] == 'I') {
-    r.byte_order = std::endian::little;
-  } else if (r.data[0] == 'M' && r.data[1] == 'M') {
-    r.byte_order = std::endian::big;
-  } else {
+  std::optional<std::endian> order = tiff_byte_order(r.data);
+  if (!order) {
     return PARSE_ERROR(CORRUPT_DATA, "Nikon header is not a TIFF file", "II or MM header not found");
   }
+  r.byte_order = *order;
 
   RETURN_IF_OPT_ERROR(r.seek(4));
   const uint32_t root_ifd_offset = r.read_u32();
   DEBUG_PRINT("Root IFD at offset: %d", root_ifd_offset);
 
-  NikonMakernote &mn = data.makernote.emplace<NikonMakernote>();
+  // NEFInfo, in the raw image's IFD, may have been read first.
+  NikonMakernote *mnp = std::get_if<NikonMakernote>(&data.makernote);
+  NikonMakernote &mn = mnp ? *mnp : data.makernote.emplace<NikonMakernote>();
 
   uint8_t lensdata_buffer[1024];
   int lensdata_len{0};
@@ -117,10 +118,7 @@ std::optional<ParseError> parse_makernote(Reader &r, ExifData &data)
 
   // Parse the lensdata buffer
   if (lensdata_len > 4) {
-    Reader lens_r(r.warnings);
-    lens_r.byte_order = r.byte_order;
-    lens_r.data = (char *)lensdata_buffer;
-    lens_r.file_length = lensdata_len;
+    Reader lens_r(r, (const char *)lensdata_buffer, lensdata_len, r.byte_order);
     char version_bytes[4];
     lens_r.read_4bytes((uint8_t *)version_bytes);
     int version = 0;
@@ -252,10 +250,7 @@ std::optional<ParseError> parse_makernote(Reader &r, ExifData &data)
           }
         }
       } else if (mount == NikonMakernote::Z_Mount) {
-        Reader br(r.warnings);
-        br.data = (char *)lensdata_buffer;
-        br.file_length = lensdata_len;
-        br.byte_order = r.byte_order;
+        Reader br(r, (const char *)lensdata_buffer, lensdata_len, r.byte_order);
         RETURN_IF_OPT_ERROR(br.seek(id_offset));
         mn.z_mount_lens_identifier = br.read_u16();
         mn.z_mount_lens_identifier.parsed_from = tag_lens_data::TagId;
@@ -347,6 +342,170 @@ std::optional<ParseError> parse_makernote(Reader &r, ExifData &data)
   }
 
   return std::nullopt;
+}
+
+namespace {
+
+constexpr uint16_t nef_info_tag = 0xc7d5;
+
+// `N` rationals from `at` in a block of NEFInfo, after the degree (N - 1) the
+// camera writes just before them.
+template <size_t N>
+bool read_polynomial(const Reader &b, uint32_t at, Tag<std::array<rational64s, N>> &tag)
+{
+  if (!b.in_bounds(at - 4, 4 + 8 * N) || b.at<int32_t>(at - 4) != int32_t(N - 1)) {
+    return false;
+  }
+  for (size_t i = 0; i < N; ++i) {
+    tag.value[i] = b.at<rational64s>(at + 8 * uint32_t(i));
+    if (tag.value[i].denom == 0) {
+      return false;
+    }
+  }
+  tag.is_set = true;
+  tag.parsed_from = nef_info_tag;
+  return true;
+}
+
+template <size_t N>
+double eval_polynomial(const std::array<rational64s, N> &c, double r)
+{
+  double v = 0.0;
+  for (size_t i = 0; i < N; ++i) {
+    v = v * r + double(c[i]);
+  }
+  return v;
+}
+
+template <size_t N>
+bool all_zero(const std::array<rational64s, N> &c)
+{
+  for (const rational64s &v : c) {
+    if (v.num != 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+}  // namespace
+
+std::optional<ParseError> parse_nef_info(Reader &r, ExifData &data, uint32_t offset, uint32_t length)
+{
+  // "Nikon\0", a version (4 bytes), then a TIFF header and IFD with offsets
+  // relative to that header. Each entry is a binary block.
+  // Provenance: layout from ExifTool's NEFInfo; written independently.
+  constexpr uint32_t header_size = 10;
+  if (length < header_size + 8 || uint64_t(offset) + length > r.file_length || std::memcmp(r.data + offset, "Nikon\0", 6) != 0) {
+    return PARSE_ERROR(CORRUPT_DATA, "NEFInfo header not found", nullptr);
+  }
+  std::optional<std::endian> order = tiff_byte_order(r.data + offset + header_size);
+  if (!order) {
+    return PARSE_ERROR(CORRUPT_DATA, "NEFInfo is not a TIFF", "II or MM header not found");
+  }
+  const Reader nr = r.sub(offset + header_size, length - header_size, *order);
+  const uint32_t ifd_offset = nr.at<uint32_t>(4);
+  if (ifd_offset + 2 > nr.file_length) {
+    return PARSE_ERROR(CORRUPT_DATA, "NEFInfo IFD out of bounds", nullptr);
+  }
+  const uint16_t num_entries = nr.at<uint16_t>(ifd_offset);
+  if (ifd_offset + 2 + uint32_t(num_entries) * tiff::ifd_entry::BINARY_SIZE > nr.file_length) {
+    return PARSE_ERROR(CORRUPT_DATA, "NEFInfo IFD out of bounds", nullptr);
+  }
+
+  NikonMakernote *mnp = std::get_if<NikonMakernote>(&data.makernote);
+  NikonMakernote &mn = mnp ? *mnp : data.makernote.emplace<NikonMakernote>();
+
+  constexpr uint16_t distortion_info = 0x05, vignette_info = 0x06, chromatic_aberration_info = 0x07;
+  for (uint32_t i = 0; i < num_entries; ++i) {
+    const uint32_t e = ifd_offset + 2 + i * tiff::ifd_entry::BINARY_SIZE;
+    const uint16_t tag = nr.at<uint16_t>(e);
+    const uint32_t count = nr.at<uint32_t>(e + 4);
+    const uint32_t at = nr.at<uint32_t>(e + 8);
+    if (count <= 4 || !nr.in_bounds(at, count)) {
+      continue;
+    }
+    // Each block: a version ("0100") first.
+    const Reader b = nr.sub(at, count, nr.byte_order);
+    if (std::memcmp(b.data, "0100", 4) != 0) {
+      continue;
+    }
+    if (tag == distortion_info) {
+      // 4: the setting; 0x10: the degree (4); then r^4..r^0; 0x40: the JPEG's enlargement.
+      mn.distortion_correction = b.at<uint8_t>(4);
+      mn.distortion_correction.parsed_from = nef_info_tag;
+      if (read_polynomial(b, 0x14, mn.distortion_coefficients) && b.in_bounds(0x40, 8)) {
+        mn.distortion_crop_scale = b.at<rational64s>(0x40);
+        mn.distortion_crop_scale.parsed_from = nef_info_tag;
+      }
+    } else if (tag == vignette_info) {
+      read_polynomial(b, 0x14, mn.vignette_coefficients);
+    } else if (tag == chromatic_aberration_info) {
+      // Red, then blue: each its degree (3) and r^3..r^0.
+      read_polynomial(b, 0x14, mn.ca_red_coefficients);
+      read_polynomial(b, 0x38, mn.ca_blue_coefficients);
+    }
+  }
+  return std::nullopt;
+}
+
+void finish(ExifData &data)
+{
+  const NikonMakernote *mn = std::get_if<NikonMakernote>(&data.makernote);
+  if (!mn || !mn->distortion_coefficients) {
+    return;
+  }
+  // The CFA image: the one NEFInfo describes.
+  const ImageData *raw = nullptr;
+  for (int i = 0; i < data.num_images; ++i) {
+    const ImageData &im = data.images[i];
+    if (im.photometric_interpretation && im.photometric_interpretation.value == 32803 && im.image_width && im.image_height) {
+      raw = &im;
+      break;
+    }
+  }
+  if (!raw) {
+    return;
+  }
+  const bool has_distortion = !all_zero(mn->distortion_coefficients.value);
+  const bool has_ca = mn->ca_red_coefficients && mn->ca_blue_coefficients &&
+                      !(all_zero(mn->ca_red_coefficients.value) && all_zero(mn->ca_blue_coefficients.value));
+  if (!has_distortion && !has_ca) {
+    return;
+  }
+
+  // Measured against the camera's own corrected JPEGs (Z 30, Z fc, Z f, Z 8, Z 9,
+  // Z5_2): a raw pixel at radius t (1 = the raw image's half diagonal) belongs
+  // at t * (1 - P(t)); red and blue sit at t * (1 + Q(t)) of green's.
+  // An output pixel at radius r so shows the raw at t solving t * (1 - P(t)) = r.
+  // The knots are denser towards the corner, where the curve bends most.
+  // Provenance: our own measurement.
+  RadialLensCorrection lc;
+  lc.ref_width = float(raw->image_width.value);
+  lc.ref_height = float(raw->image_height.value);
+  lc.num_knots = RadialLensCorrection::max_knots;
+  lc.has_distortion = has_distortion;
+  lc.has_chromatic_aberration = has_ca;
+  for (uint32_t k = 0; k < lc.num_knots; ++k) {
+    const double u = double(k) / double(lc.num_knots - 1);
+    const double r = 1.0 - std::pow(1.0 - u, 1.5);
+    double t = r;
+    for (int it = 0; it < 50 && has_distortion; ++it) {
+      const double s = 1.0 - eval_polynomial(mn->distortion_coefficients.value, t);
+      if (s <= 0.0) {
+        return;  // Not a correction this model can describe.
+      }
+      t = r / s;
+    }
+    lc.radius[k] = float(r);
+    lc.distortion[k] = float(has_distortion ? 1.0 / (1.0 - eval_polynomial(mn->distortion_coefficients.value, t)) : 1.0);
+    if (has_ca) {
+      lc.ca_red[k] = float(1.0 + eval_polynomial(mn->ca_red_coefficients.value, t));
+      lc.ca_blue[k] = float(1.0 + eval_polynomial(mn->ca_blue_coefficients.value, t));
+    }
+  }
+  data.lens_correction = lc;
+  data.lens_correction.parsed_from = nef_info_tag;
 }
 
 const uint8_t xlat[2][256] = {

@@ -30,6 +30,10 @@ add_library(neonexif STATIC
   "src/lens_name_parser.cpp"
   "src/nikon.cpp"
   "src/canon.cpp"
+  "src/sony.cpp"
+  "src/olympus.cpp"
+  "src/panasonic.cpp"
+  "src/fujifilm.cpp"
   "src/from_chars.cpp"
 )
 target_include_directories(neonexif PUBLIC "include/")

@@ -17,7 +17,7 @@ ifd_entry read_ifd_entry(Reader &r)
   ifd_entry e;
   e.tag = r.read_u16();
   e.type = (DType)r.read_u16();
-  if (!(e.type >= DType::BYTE && e.type <= DType::DOUBLE)) {
+  if (!(e.type >= DType::BYTE && e.type <= DType::IFD)) {
     r.warnings.emplace_back("Unknown IFD entry data type", nullptr);
   };
   e.count = r.read_u32();
@@ -180,6 +180,14 @@ ParseResult<bool> find_subifd(Reader &r, const ifd_entry &entry, const char *tag
     r.subifd_refs.push_back({offset, entry.count, Reader::SubIFDRef::MAKERNOTE});
     return true;
   }
+  if (entry.tag == uint16_t(TagId::dng_private_data) && entry.size() == 4) {
+    // In a DNG this holds Adobe's data itself; four bytes are a Sony ARW's
+    // offset to its SR2Private IFD (checked against the make once it's known).
+    DECL_OR_RETURN(uint32_t, offset, fetch_entry_value_raw_offset<uint32_t>(entry, 0, r));
+    DEBUG_PRINT("Found DNGPrivateData offset: %d", offset);
+    r.subifd_refs.push_back({offset, 0, Reader::SubIFDRef::SONY_SR2});
+    return true;
+  }
   return false;
 }
 #define FIND_SUBIFDS()                                     \
@@ -282,6 +290,13 @@ std::optional<ParseError> parse_tiff_ifd(Reader &r, ExifData &data, uint32_t ifd
     if (entry.tag == (uint16_t)TagId::subfile_type) {
       // Create new SubIFD!
     }
+    if (r.file_type_variant == TIFF_RW2 && (ifd_type & IFD0)) {
+      // Panasonic's own tags (some numbers clash with standard ones).
+      DECL_OR_RETURN(bool, is_panasonic, makernote::panasonic::parse_rw2_ifd0_entry(r, data, entry));
+      if (is_panasonic) {
+        continue;
+      }
+    }
 #define PARSE_ROOT_TAG(_name) NEXIF_PARSE_TAG(data, _name, entry, IFD_01)
     if (ifd_type & IFD_01) {
       PARSE_ROOT_TAG(copyright);
@@ -331,6 +346,24 @@ std::optional<ParseError> parse_tiff_ifd(Reader &r, ExifData &data, uint32_t ifd
         PARSE_IFD0_TAG(strip_byte_counts);
         PARSE_IFD0_TAG(data_offset);
         PARSE_IFD0_TAG(data_length);
+        PARSE_IFD0_TAG(default_crop_origin);
+        PARSE_IFD0_TAG(default_crop_size);
+      }
+      if ((ifd_type & IFD_01) && data.make.value.view().starts_with("SONY")) {
+        // Sony's lens corrections, in the raw image's IFD.
+        SonyMakernote *mn = std::get_if<SonyMakernote>(&data.makernote);
+        if (!mn) {
+          mn = &data.makernote.emplace<SonyMakernote>();
+        }
+        NEXIF_PARSE_TAG((*mn), vignetting_corr_params, entry, IFD_01);
+        NEXIF_PARSE_TAG((*mn), chromatic_aberration_corr_params, entry, IFD_01);
+        NEXIF_PARSE_TAG((*mn), distortion_corr_params, entry, IFD_01);
+      }
+      if ((ifd_type & IFD_01) && entry.tag == 0xc7d5 && data.make.value.view().starts_with("NIKON")) {
+        // Nikon's NEFInfo, in the raw image's IFD: the lens corrections.
+        if (auto error = makernote::nikon::parse_nef_info(r, data, entry.offset(r), entry.count)) {
+          LOG_WARNING(r, error->message, error->what);
+        }
       }
 #undef PARSE_IFD0_TAG
     }
@@ -368,16 +401,23 @@ std::optional<ParseError> parse_makernote(Reader &r, ExifData &data, uint32_t of
   using namespace std::string_view_literals;
   std::string_view magic_nikon = "Nikon\0"sv;
   if (std::memcmp(r.data + offset, magic_nikon.data(), magic_nikon.length()) == 0) {
-    Reader mnr(r.warnings);
-    mnr.data = r.data + offset + 10;
-    mnr.file_length = length - 10;
-    mnr.exif_data = &data;
+    Reader mnr = r.sub(offset + 10, length - 10, r.byte_order);
     return makernote::nikon::parse_makernote(mnr, data);
+  }
+
+  if (length >= 10 && (std::memcmp(r.data + offset, "OLYMP", 5) == 0 || std::memcmp(r.data + offset, "OM SYSTEM\0", 10) == 0)) {
+    return makernote::olympus::parse_makernote(r, data, offset, length);
   }
 
   if (data.make.value.view() == "Canon"sv) {
     RETURN_IF_OPT_ERROR(r.seek(offset));
     return makernote::canon::parse_makernote(r, data);
+  }
+
+  std::string_view magic_fujifilm = "FUJIFILM"sv;
+  if (length >= 12 && std::memcmp(r.data + offset, magic_fujifilm.data(), magic_fujifilm.length()) == 0) {
+    Reader mnr = r.sub(offset, length, r.byte_order);
+    return makernote::fujifilm::parse_makernote(mnr, data);
   }
 
   for (int i = 0; i < std::min(16u, length); ++i) {
@@ -390,13 +430,11 @@ std::optional<ParseError> parse_makernote(Reader &r, ExifData &data, uint32_t of
 
 std::optional<ParseError> read_tiff(Reader &r, ExifData &data)
 {
-  if (r.data[0] == 'I' && r.data[1] == 'I') {
-    r.byte_order = std::endian::little;
-  } else if (r.data[0] == 'M' && r.data[1] == 'M') {
-    r.byte_order = std::endian::big;
-  } else {
+  std::optional<std::endian> order = tiff_byte_order(r.data);
+  if (!order) {
     return PARSE_ERROR(CORRUPT_DATA, "Not a TIFF file", "II or MM header not found");
   }
+  r.byte_order = *order;
   data.byte_order = r.byte_order;
   RETURN_IF_OPT_ERROR(r.seek(4));
   const uint32_t root_ifd_offset = r.read_u32();
@@ -473,6 +511,21 @@ std::optional<ParseError> read_tiff(Reader &r, ExifData &data)
         }
         break;
       }
+      case Reader::SubIFDRef::SONY_SR2: {
+        if (!data.make.value.view().starts_with("SONY")) {
+          break;
+        }
+        if (auto error = makernote::sony::parse_sr2_private(r, data, next_offset)) {
+          if (r.strict_mode) {
+            return error;
+          } else {
+            r.warnings.emplace_back(error->message, error->what);
+            break;
+          }
+        }
+        ref.parsed = true;
+        break;
+      }
       case Reader::SubIFDRef::GPS:
       case Reader::SubIFDRef::INTEROP:
         // Unsupported!
@@ -481,6 +534,10 @@ std::optional<ParseError> read_tiff(Reader &r, ExifData &data)
     }
   }
 
+  makernote::sony::finish(data);
+  makernote::olympus::finish(data);
+  makernote::nikon::finish(data);
+  makernote::panasonic::finish(data);
   return std::nullopt;
 }
 

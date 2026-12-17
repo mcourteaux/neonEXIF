@@ -85,7 +85,7 @@ std::ostream &operator<<(std::ostream &o, const nexif::vla<T, C> &array)
     }
     o << array.values[i];
   }
-  o << "  (" << (int)array.num << "elems/" << (int)C << "cap)";
+  o << "  \033[2m(" << (int)array.num << "elems/" << (int)C << "cap)\033[0m";
   return o;
 }
 
@@ -101,20 +101,25 @@ std::ostream &operator<<(std::ostream &o, const std::array<T, C> &array)
   return o;
 }
 
-#define print_tag(data, tag)                             \
-  {                                                      \
-    std::printf(                                         \
-      " -> \033[%dm%04x\033[0m \033[33m" #tag "\033[0m", \
-      data.tag.is_set ? 32 : 31, data.tag.parsed_from    \
-    );                                                   \
-    if (data.tag.is_set) {                               \
-      using t = std::decay_t<decltype(data.tag.value)>;  \
-      std::cout << " = " << data.tag.value;              \
-    } else {                                             \
-      std::cout << " \033[2m(not set)\033[0m";           \
-    }                                                    \
-    std::cout << "\n";                                   \
+std::ostream &operator<<(std::ostream &o, const nexif::WhiteBalanceAtKelvin &wb)
+{
+  return o << wb.kelvin << " K = " << wb.neutral;
+}
+
+/// A tag: the tag it was read from (green when set, red when not), its name and its value.
+template <typename T>
+void print(const char *name, const nexif::Tag<T> &tag)
+{
+  std::printf(" -> \033[%dm%04x\033[0m \033[33m%s\033[0m", tag.is_set ? 32 : 31, tag.parsed_from, name);
+  if (tag.is_set) {
+    std::cout << " = " << tag.value;
+  } else {
+    std::cout << " \033[2m(not set)\033[0m";
   }
+  std::cout << "\n";
+}
+
+#define print_tag(data, tag) print(#tag, data.tag)
 
 void print_image(const nexif::ImageData &id)
 {
@@ -135,6 +140,10 @@ void print_image(const nexif::ImageData &id)
   print_tag(id, strip_byte_counts);
   print_tag(id, rows_per_strip);
   print_tag(id, planar_configuration);
+  print_tag(id, black_level);
+  print_tag(id, white_level);
+  print_tag(id, default_crop_origin);
+  print_tag(id, default_crop_size);
 }
 
 int main(int argc, char **argv)
@@ -177,10 +186,37 @@ int main(int argc, char **argv)
       print_tag(exif, calibration_illuminant_1);
       print_tag(exif, calibration_illuminant_2);
       print_tag(exif, as_shot_neutral);
+      print_tag(exif, auto_neutral);
       print_tag(exif, as_shot_white_xy);
       print_tag(exif, analog_balance);
       print_tag(exif, apex_aperture_value);
       print_tag(exif, apex_shutter_speed_value);
+
+      std::printf("White balance presets:\n");
+      print_tag(exif.white_balance_presets, daylight);
+      print_tag(exif.white_balance_presets, cloudy);
+      print_tag(exif.white_balance_presets, shade);
+      print_tag(exif.white_balance_presets, tungsten);
+      print_tag(exif.white_balance_presets, flash);
+      print_tag(exif.white_balance_presets, fluorescent_daylight);
+      print_tag(exif.white_balance_presets, fluorescent_day_white);
+      print_tag(exif.white_balance_presets, fluorescent_cool_white);
+      print_tag(exif.white_balance_presets, fluorescent_white);
+      print_tag(exif.white_balance_presets, fluorescent_warm_white);
+      for (uint32_t i = 0; i < exif.white_balance_presets.kelvin.num; ++i) {
+        print("kelvin", exif.white_balance_presets.kelvin.values[i]);
+      }
+
+      if (exif.lens_correction) {
+        const nexif::RadialLensCorrection &lc = exif.lens_correction.value;
+        std::printf("Lens correction: %u knots, radius 1 = half diagonal of %g x %g at %g, %g\n", lc.num_knots, lc.ref_width,
+                    lc.ref_height, lc.ref_x, lc.ref_y);
+        for (uint32_t i = 0; i < lc.num_knots; ++i) {
+          std::printf("  r=%.3f: distortion %.5f  CA red %.6f blue %.6f  vignetting %.4f\n", lc.radius[i], lc.distortion[i],
+                      lc.has_chromatic_aberration ? lc.ca_red[i] : 1.0f, lc.has_chromatic_aberration ? lc.ca_blue[i] : 1.0f,
+                      lc.has_vignetting ? lc.vignetting[i] : 1.0f);
+        }
+      }
 
       std::printf("EXIF:\n");
       print_tag(exif.exif, exposure_time);
@@ -230,6 +266,12 @@ int main(int argc, char **argv)
           print_tag((*nikon), lens_mount);
           print_tag((*nikon), f_mount_lens_identifier);
           print_tag((*nikon), z_mount_lens_identifier);
+          print_tag((*nikon), distortion_correction);
+          print_tag((*nikon), distortion_coefficients);
+          print_tag((*nikon), distortion_crop_scale);
+          print_tag((*nikon), vignette_coefficients);
+          print_tag((*nikon), ca_red_coefficients);
+          print_tag((*nikon), ca_blue_coefficients);
         } else if (auto *canon = std::get_if<nexif::CanonMakernote>(&exif.makernote)) {
           std::printf(" (Canon)\n");
           print_tag((*canon), lens_serial_number);
@@ -238,6 +280,41 @@ int main(int argc, char **argv)
           print_tag((*canon), max_focal_length);
           print_tag((*canon), serial_number);
           print_tag((*canon), internal_serial_number);
+        } else if (auto *sony = std::get_if<nexif::SonyMakernote>(&exif.makernote)) {
+          std::printf(" (Sony)\n");
+          print_tag((*sony), black_level);
+          print_tag((*sony), white_level);
+          print_tag((*sony), wb_levels);
+          print_tag((*sony), wb_levels_auto);
+          print_tag((*sony), min_focal_length);
+          print_tag((*sony), max_focal_length);
+          print_tag((*sony), max_aperture_at_min_focal);
+          print_tag((*sony), max_aperture_at_max_focal);
+        } else if (auto *panasonic = std::get_if<nexif::PanasonicMakernote>(&exif.makernote)) {
+          std::printf(" (Panasonic)\n");
+          print_tag((*panasonic), sensor_borders);
+          print_tag((*panasonic), wb_levels);
+          print_tag((*panasonic), wb_red_level_auto);
+          print_tag((*panasonic), wb_blue_level_auto);
+          print_tag((*panasonic), distortion_info);
+          for (uint32_t i = 0; i < panasonic->wb_presets.value.num; ++i) {
+            const auto &p = panasonic->wb_presets.value.values[i];
+            std::printf(" -> WB preset: LightSource %u: R %u G %u B %u\n", p[0], p[1], p[2], p[3]);
+          }
+        } else if (auto *fuji = std::get_if<nexif::FujifilmMakernote>(&exif.makernote)) {
+          std::printf(" (Fujifilm)\n");
+          print_tag((*fuji), internal_serial_number);
+          print_tag((*fuji), crop_mode);
+          print_tag((*fuji), raw_image_full_size);
+          print_tag((*fuji), raw_image_crop_origin);
+          print_tag((*fuji), raw_image_crop_size);
+          print_tag((*fuji), wb_grgb_levels);
+          print_tag((*fuji), wb_grgb_levels_auto);
+          print_tag((*fuji), wb_grb_levels);
+          print_tag((*fuji), wb_grb_levels_auto);
+          print_tag((*fuji), geometric_distortion_params);
+          print_tag((*fuji), chromatic_aberration_params);
+          print_tag((*fuji), vignetting_params);
         } else {
           std::printf(" (Unknown)\n");
         }

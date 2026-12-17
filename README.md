@@ -18,10 +18,12 @@ Currently the parsing-support status looks like this:
 | File Type                          | Parsing   | MakerNote    |
 | :--------------------------------- | :-------- | :----------- |
 | .DNG (Adobe TIFF)                  | ✅        | N/A          |
-| .NEF (Nikon TIFF)                  | ✅        | 🟧           |
+| .NEF (Nikon TIFF)                  | ✅        | 🟧 (lens corrections) |
 | .CR2 (Canon TIFF)                  | ✅        | 🟧           |
-| .ARW (Sony TIFF)                   | ✅        | ❌ (planned) |
-| .RAF (Fujifilm TIFF)               | ✅        | ❌           |
+| .ARW (Sony TIFF)                   | ✅        | 🟧 (SR2, lens corrections) |
+| .ORF (Olympus TIFF)                | ✅        | 🟧 (white balance, lens corrections) |
+| .RW2 (Panasonic TIFF)              | ✅        | 🟧 (raw IFD0: white balance, distortion) |
+| .RAF (Fujifilm TIFF)               | ✅        | 🟧 (RAF blocks: white balance, lens corrections) |
 | .MRW (Standard, Minolta)           | 🟧        | ❌           |
 | .MRW (Non-standard, Minolta)       | ❌        | ❌           |
 | .MDC (Minolta)                     | ❌        | ❌           |

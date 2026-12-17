@@ -34,37 +34,6 @@ struct Indenter {
   }
 
 template <typename T>
-inline T byteswap_first_n(T t, int first_n)
-{
-  if constexpr (std::is_same_v<T, float>) {
-    uint32_t v;
-    std::memcpy(&v, &t, 4);
-    v = byteswap_first_n(v, first_n);
-    std::memcpy(&t, &v, 4);
-    return t;
-  } else if constexpr (std::is_same_v<T, double>) {
-    uint64_t v;
-    std::memcpy(&v, &t, 8);
-    v = byteswap_first_n(v, first_n);
-    std::memcpy(&t, &v, 8);
-    return t;
-  } else {
-    static_assert(sizeof(T) <= 8);
-    static_assert((sizeof(T) & (sizeof(T) - 1)) == 0);
-    if (first_n == 1)
-      return t;
-    if (first_n == 2)
-      return __builtin_bswap16(t);
-    if (first_n == 4)
-      return __builtin_bswap32(t);
-    if (first_n == 8)
-      return __builtin_bswap64(t);
-
-    return t;
-  }
-}
-
-template <typename T>
 inline T byteswap(T t)
 {
   if constexpr (std::is_same_v<T, float>) {
@@ -577,8 +546,37 @@ struct ImageData {
 
   Tag<uint16_t> planar_configuration;
   Tag<uint32_t> rows_per_strip;
-  Tag<vla<uint32_t, 32>> strip_offsets;
-  Tag<vla<uint32_t, 32>> strip_byte_counts;
+  Tag<vla<uint32_t, 128>> strip_offsets;
+  Tag<vla<uint32_t, 128>> strip_byte_counts;
+
+  // As DNG's BlackLevel and WhiteLevel: in units of the raw samples.
+  Tag<std::array<uint16_t, 4>> black_level;  ///< Per position of the 2x2 CFA repeat, row by row.
+  Tag<uint16_t> white_level;                 ///< The level at which a raw sample clips.
+
+  // DNG's DefaultCropOrigin and DefaultCropSize: the part of the image to show.
+  Tag<std::array<uint32_t, 2>> default_crop_origin;
+  Tag<std::array<uint32_t, 2>> default_crop_size;
+};
+
+/// The lens corrections a camera computed for its raw image, as curves over
+/// the radius, linear between the knots (the control points: the radii the
+/// camera gives values at). The radius is 0 at the centre of the reference
+/// rectangle (in the raw image's pixels) and 1 at its half diagonal. All curves
+/// are over the output (corrected) radius, vignetting included.
+struct RadialLensCorrection {
+  static constexpr int max_knots = 32;  ///< 16 can't follow the strongest polynomial distortions (Panasonic, Nikon, Olympus) within 0.05 px
+  float ref_x{0}, ref_y{0}, ref_width{0}, ref_height{0};
+  uint32_t num_knots{0};
+  std::array<float, max_knots> radius{};
+  /// An output pixel at radius r shows the image at radius r * distortion (green).
+  std::array<float, max_knots> distortion{};
+  /// Lateral chromatic aberration: red and blue are found at radius r * distortion * ca_red (ca_blue).
+  std::array<float, max_knots> ca_red{}, ca_blue{};
+  /// The brightness relative to the centre: divide by it to correct.
+  std::array<float, max_knots> vignetting{};
+  bool has_distortion{false};
+  bool has_chromatic_aberration{false};
+  bool has_vignetting{false};
 };
 
 struct ExifIFD {
@@ -609,6 +607,28 @@ struct ExifIFD {
   Tag<CharData> metadata_editing_software;
 };
 
+/// A white balance at a fixed colour temperature, as a camera's preset has it.
+struct WhiteBalanceAtKelvin {
+  uint16_t kelvin;
+  vla<rational64u, 4> neutral;  ///< As ExifData::as_shot_neutral.
+};
+
+/// The camera's own white balance presets, each in the format of ExifData::as_shot_neutral.
+/// The fluorescent ones are the EXIF LightSource classes, with their colour temperatures.
+struct WhiteBalancePresets {
+  Tag<vla<rational64u, 4>> daylight;
+  Tag<vla<rational64u, 4>> cloudy;
+  Tag<vla<rational64u, 4>> shade;
+  Tag<vla<rational64u, 4>> tungsten;
+  Tag<vla<rational64u, 4>> flash;
+  Tag<vla<rational64u, 4>> fluorescent_daylight;    ///< D: 5700 - 7100 K
+  Tag<vla<rational64u, 4>> fluorescent_day_white;   ///< N: 4600 - 5500 K
+  Tag<vla<rational64u, 4>> fluorescent_cool_white;  ///< W: 3800 - 4500 K
+  Tag<vla<rational64u, 4>> fluorescent_white;       ///< WW: 3250 - 3800 K
+  Tag<vla<rational64u, 4>> fluorescent_warm_white;  ///< L: 2600 - 3250 K
+  vla<Tag<WhiteBalanceAtKelvin>, 16> kelvin;        ///< In the order the file lists them; each from its own tag.
+};
+
 struct NikonMakernote {
   Tag<std::array<char, 4>> version;
   Tag<std::array<uint16_t, 2>> iso;
@@ -634,6 +654,20 @@ struct NikonMakernote {
     One_Mount
   };
   Tag<NikonMount> lens_mount;
+
+  // From NEFInfo (tag 0xc7d5 of the raw image's IFD; Z-series and some others), as
+  // written: polynomials over the radius (1 = the raw image's half diagonal), the
+  // highest power first.
+  Tag<uint8_t> distortion_correction;  ///< 0 no lens, 1 on (optional), 2 off, 3 on (required).
+  /// P(r), r^4..r^0: a raw pixel at radius r belongs at radius r * (1 - P(r)).
+  Tag<std::array<rational64s, 5>> distortion_coefficients;
+  /// The camera's own JPEG is the corrected image enlarged by 1 + this, to fill the frame.
+  Tag<rational64s> distortion_crop_scale;
+  /// r^8..r^0 (the last is 1): a gain over the radius. Unverified: not mapped to lens_correction.
+  Tag<std::array<rational64s, 9>> vignette_coefficients;
+  /// Q(r), r^3..r^0: red (blue) is found at radius r * (1 + Q(r)) of green's.
+  Tag<std::array<rational64s, 4>> ca_red_coefficients;
+  Tag<std::array<rational64s, 4>> ca_blue_coefficients;
 };
 
 struct CanonMakernote {
@@ -644,6 +678,86 @@ struct CanonMakernote {
   Tag<uint32_t> serial_number;
   Tag<CharData> internal_serial_number;
   Tag<CharData> lens_serial_number;
+
+  // From the ColorData block (0x4001), as the camera wrote them: R, G, G, B.
+  Tag<int16_t> color_data_version;
+  Tag<std::array<int16_t, 4>> wb_levels;  ///< As shot.
+  Tag<std::array<int16_t, 4>> wb_levels_auto;
+};
+
+struct SonyMakernote {
+  // From the encrypted SR2 block (DNGPrivateData), as the camera wrote them.
+  // The levels are on a 14-bit scale, whatever the raw's bit depth.
+  Tag<std::array<uint16_t, 4>> black_level;  ///< R, G, G, B.
+  Tag<vla<uint16_t, 3>> white_level;         ///< R, G, B.
+  Tag<std::array<int16_t, 4>> wb_levels;     ///< As shot: R, G, G, B.
+  Tag<std::array<int16_t, 4>> wb_levels_auto;
+  Tag<rational64u> min_focal_length;
+  Tag<rational64u> max_focal_length;
+  Tag<rational64u> max_aperture_at_min_focal;
+  Tag<rational64u> max_aperture_at_max_focal;
+
+  // In the raw image's IFD (not encrypted), as the camera wrote them: a count
+  // of knots n, then n values (vignetting, distortion) or 2n (red, then blue).
+  Tag<vla<int16_t, 17>> vignetting_corr_params;
+  Tag<vla<int16_t, 33>> chromatic_aberration_corr_params;
+  Tag<vla<int16_t, 17>> distortion_corr_params;
+};
+
+struct OlympusMakernote {
+  // As the camera wrote them. White balance levels are the multipliers of red
+  // and blue times 256 (green is 256), from ImageProcessing (0x2040), or from
+  // RawInfo (0x3000) on older compacts.
+  Tag<std::array<uint16_t, 2>> red_blue_balance;  ///< The main IFD's RedBalance and BlueBalance.
+  Tag<std::array<uint16_t, 2>> wb_rb_levels;      ///< As shot.
+  Tag<std::array<uint16_t, 2>> wb_rb_levels_auto;
+  /// The presets at 3000, 3300, 3600, 3900, 4000, 4300, 4500, 4800, 5300, 6000,
+  /// 6600 and 7500 K; those at 4000, 4500 and 6600 K are the fluorescent ones.
+  std::array<Tag<std::array<uint16_t, 2>>, 12> wb_rb_levels_kelvin;
+  std::array<Tag<std::array<uint16_t, 2>>, 4> wb_rb_levels_custom;  ///< CWB1 .. CWB4: measured by the user.
+  Tag<std::array<uint16_t, 2>> wb_rb_levels_flash;
+  Tag<std::array<uint32_t, 4>> crop;  ///< Left, top, width, height of the image shown, in the raw's pixels.
+  /// ImageProcessing 0x150a: k2, k4, k6, s. A pixel at radius r of the image
+  /// shown (1 = its half diagonal) shows the raw at r s (1 + k2 (r s)^2 + k4 (r s)^4 + k6 (r s)^6).
+  Tag<std::array<float, 4>> distortion_params;
+  /// ImageProcessing 0x150c: red c0, c2, c4, blue c0, c2, c4. At radius R in
+  /// the raw (as above), red is at R (1 + c0 + c2 R^2 + c4 R^4).
+  Tag<std::array<float, 6>> chromatic_aberration_params;
+};
+
+struct PanasonicMakernote {
+  // From IFD0 of the RW2, as the camera wrote them.
+  Tag<std::array<uint16_t, 4>> sensor_borders;  ///< Top, left, bottom, right: the image shown, in raw pixels.
+  Tag<std::array<uint16_t, 3>> wb_levels;       ///< As shot: R, G, B (G is 256 or a little above).
+  /// The white balance presets (WBInfo2): EXIF LightSource, then R, G, B (G = 256).
+  Tag<vla<std::array<uint16_t, 4>, 7>> wb_presets;
+  /// DistortionInfo: 16 values, among which the polynomial's coefficients and the
+  /// radius (in raw pixels) it is normalized to.
+  Tag<std::array<int16_t, 16>> distortion_info;
+  // From the CameraIFD (0x120, newer bodies): 1024 = the green level.
+  Tag<uint16_t> wb_red_level_auto;
+  Tag<uint16_t> wb_blue_level_auto;
+};
+
+struct FujifilmMakernote {
+  // From the maker note (in the EXIF of the RAF's embedded JPEG).
+  Tag<CharData> internal_serial_number;  ///< The camera's model ID, a serial number and its date of manufacture.
+  Tag<uint16_t> crop_mode;               ///< 2, 4: a 1.25x crop (sports finder, electronic shutter); 8: digital tele-converter.
+
+  // From the RAF directory, in pixels of the raw image as a raw decoder sees it.
+  Tag<std::array<uint16_t, 2>> raw_image_full_size;  ///< Width, height.
+  Tag<std::array<uint16_t, 2>> raw_image_crop_origin;
+  Tag<std::array<uint16_t, 2>> raw_image_crop_size;  ///< The part of the image to show.
+  Tag<std::array<uint16_t, 4>> wb_grgb_levels;       ///< As shot (the older bodies): G, R, G, B.
+  Tag<std::array<uint16_t, 4>> wb_grgb_levels_auto;
+
+  // From the FujiIFD (the newer bodies), as the camera wrote them.
+  Tag<std::array<uint32_t, 3>> wb_grb_levels;  ///< As shot: G, R, B.
+  Tag<std::array<uint32_t, 3>> wb_grb_levels_auto;
+  /// A scale, then the knots' radii, then the values per knot (red, then blue for the aberration).
+  Tag<vla<float, 43>> geometric_distortion_params;
+  Tag<vla<float, 31>> chromatic_aberration_params;
+  Tag<vla<float, 64>> vignetting_params;
 };
 
 struct ExifData {
@@ -671,8 +785,11 @@ struct ExifData {
   Tag<Illuminant> calibration_illuminant_1;
   Tag<Illuminant> calibration_illuminant_2;
   Tag<vla<rational64u, 4>> as_shot_neutral;
+  Tag<vla<rational64u, 4>> auto_neutral;  ///< What the camera's auto white balance chose, as as_shot_neutral.
   Tag<std::array<rational64u, 2>> as_shot_white_xy;
   Tag<vla<rational64u, 4>> analog_balance;
+  WhiteBalancePresets white_balance_presets;
+  Tag<RadialLensCorrection> lens_correction;  ///< What the camera computed for this shot's lens and settings.
 
   Tag<rational64s> apex_aperture_value;
   Tag<rational64s> apex_shutter_speed_value;
@@ -683,6 +800,10 @@ struct ExifData {
   std::variant<std::monostate
     , NikonMakernote
     , CanonMakernote
+    , SonyMakernote
+    , OlympusMakernote
+    , PanasonicMakernote
+    , FujifilmMakernote
   > makernote;
   // clang-format on
 
